@@ -5,16 +5,15 @@ import {
     RoomAudioRenderer,
     useTracks,
     useLocalParticipant,
-    useParticipants
+    useParticipants,
+    TrackReference
 } from "@livekit/components-react";
 import { Track, VideoPreset, VideoPresets } from "livekit-client";
 
-// Importações dos novos componentes UI (Shadcn/MagicUI style)
 import { TextShimmer } from "./components/ui/be-ui-text-animation";
 import { GlowBorderButton } from "./components/ui/glow-border-button";
 import { ShaderAnimation } from "./components/ui/neno-shader";
 
-// QR Code PIX embutido em Base64
 const PIX_QR_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgAAADICAYAAACtWK6eAAAACXBIWXMAAAsTAAALEwEAmpwYAAAFm0lEQVR4nO3dQY4bMQwEwXD+/6ebF/gCwd5IVlU1SncPgkWyWRb1eDx+f/58/n/589vff/75/fl8v38+f/778+evP3/++vPnnz9//vnzz59//vzz558//xz/P/297z+ff/788+efP//8+efPP3/++fPPn3/+/HP8//T3vv98/vnzz59//vzz558//xz/P/297z+ff/788+efP//8+efPP3/++fP/4b+A8P/h/4Pw/++/n3/+/HP8//T3vv98/vnzz59//vzz558//xz/P/297z+ff/788+efP//8+efP8f/T3vv+8/nnzz9//vnzz59//vzz558//xz/P/297z+ff/788+efP//8+ef4/+nvff/5/PPnnz///Pnzz59//vzz558//xz/P/297z+ff/788+efP//8+efPP3/++fP/4b+A8P/h/4Pw/++/n3/+/HP8//T3vv98/vnzz59//vzz558//xz/P/297z+ff/788+efP//8+efPP3/++fP5/gH0YhWlK4fU3AAAAABJRU5ErkJggg==";
 
 const LIVEKIT_URL = import.meta.env.VITE_LIVEKIT_URL || "wss://gb-screen-2ey4imqq.livekit.cloud";
@@ -23,6 +22,8 @@ const RAW_API_URL = import.meta.env.VITE_API_URL || "https://gb-screen.onrender.
 const API_BASE_URL = RAW_API_URL.endsWith("/api/rooms")
     ? RAW_API_URL
     : `${RAW_API_URL.replace(/\/$/, "")}/api/rooms`;
+
+type RoomMode = "PRIVATE" | "SUPER";
 
 type IconName =
     | "arrow"
@@ -120,7 +121,7 @@ function TextInput({
     );
 }
 
-function Brand({ role }: { role?: "Anfitrião" | "Espectador" }) {
+function Brand({ role, isSuper }: { role?: "Anfitrião" | "Espectador" | "Participante"; isSuper?: boolean }) {
     const [imgError, setImgError] = useState(false);
 
     return (
@@ -149,12 +150,26 @@ function Brand({ role }: { role?: "Anfitrião" | "Espectador" }) {
                     <>
                         <span className="brand-mark"><Icon name="link" size={18} /></span>
                         <span style={{ fontSize: "20px", fontWeight: "bold", color: "#fff" }}>
-                GB <span style={{ color: "#3b82f6" }}>Screen</span>
-              </span>
+                            GB <span style={{ color: "#3b82f6" }}>Screen</span>
+                        </span>
                     </>
                 )}
             </button>
             {role && <><span className="divider" /><span className="role-badge">{role}</span></>}
+            {isSuper && (
+                <span style={{
+                    fontSize: "11px",
+                    fontWeight: 700,
+                    padding: "3px 8px",
+                    borderRadius: "6px",
+                    background: "linear-gradient(135deg, rgba(59,130,246,0.25), rgba(139,92,246,0.25))",
+                    color: "#93c5fd",
+                    border: "1px solid rgba(96,165,250,0.4)",
+                    letterSpacing: "0.03em"
+                }}>
+                    ⚡ SUPER SALA
+                </span>
+            )}
         </div>
     );
 }
@@ -250,6 +265,7 @@ function navigate(path: string) {
 
 function Landing() {
     const [name, setName] = useState("");
+    const [roomMode, setRoomMode] = useState<RoomMode>("PRIVATE");
     const [roomCode, setRoomCode] = useState("");
     const [nameError, setNameError] = useState("");
     const [codeError, setCodeError] = useState("");
@@ -260,7 +276,7 @@ function Landing() {
     const loadingMessages = [
         "Ligando os motores...",
         "Conectando ao servidor...",
-        "Preparando a sala privada...",
+        "Preparando a sala...",
         "Quase lá, só mais alguns segundos..."
     ];
 
@@ -291,7 +307,7 @@ function Landing() {
             const res = await fetch(API_BASE_URL, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ hostName: name.trim() }),
+                body: JSON.stringify({ hostName: name.trim(), mode: roomMode }),
             });
 
             if (!res.ok) throw new Error("Falha ao criar sala no servidor.");
@@ -300,6 +316,7 @@ function Landing() {
             sessionStorage.setItem(`lk_token_${data.roomId}`, data.token);
             sessionStorage.setItem(`lk_secret_${data.roomId}`, data.hostSecret);
             sessionStorage.setItem(`lk_ishost_${data.roomId}`, "true");
+            sessionStorage.setItem(`lk_mode_${data.roomId}`, data.mode || roomMode);
 
             navigate(`/room/${data.roomId}`);
         } catch {
@@ -344,6 +361,7 @@ function Landing() {
             const data = await res.json();
             sessionStorage.setItem(`lk_token_${normalizedCode}`, data.token);
             sessionStorage.setItem(`lk_ishost_${normalizedCode}`, "false");
+            sessionStorage.setItem(`lk_mode_${normalizedCode}`, data.mode || "PRIVATE");
 
             navigate(`/room/${normalizedCode}`);
         } catch {
@@ -356,12 +374,12 @@ function Landing() {
     const benefits: { icon: IconName; text: string }[] = [
         { icon: "check", text: "Sem instalação" },
         { icon: "shield", text: "Link criptografado" },
-        { icon: "spark", text: "Latência mínima" },
+        { icon: "spark", text: "Multitelas em tempo real" },
     ];
 
     return (
         <main className="landing relative overflow-hidden">
-            <ShaderAnimation /> {/* Neno Shader de Fundo */}
+            <ShaderAnimation />
             <div className="ambient ambient--one" />
             <div className="ambient ambient--two" />
 
@@ -390,7 +408,6 @@ function Landing() {
                 </div>
                 <div className="eyebrow"><span /> Compartilhamento seguro em tempo real</div>
 
-                {/* Título Principal Ajustado (Cores Nativas: Branco + Azul) */}
                 <h1 style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', lineHeight: 1.1, textAlign: 'center', fontSize: '2.8rem' }}>
                     <span style={{ color: "#ffffff", fontWeight: "bold" }}>
                         Compartilhe sua tela instantaneamente
@@ -415,8 +432,57 @@ function Landing() {
                         />
                         {nameError && <span className="join-error" style={{ color: "#ef4444" }}>{nameError}</span>}
 
-                        {/* Botão de Criação Ajustado com Texto Forçado Visível */}
-                        <div className="mt-[11px]">
+                        {/* Seletor de Modo de Sala */}
+                        <div style={{ marginTop: "14px" }}>
+                            <label style={{ display: "block", marginBottom: "6px" }}>Modo da Sala</label>
+                            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                                <button
+                                    type="button"
+                                    onClick={() => setRoomMode("PRIVATE")}
+                                    style={{
+                                        padding: "10px 12px",
+                                        borderRadius: "10px",
+                                        border: roomMode === "PRIVATE" ? "1.5px solid #3b82f6" : "1px solid rgba(255,255,255,0.12)",
+                                        background: roomMode === "PRIVATE" ? "rgba(59, 130, 246, 0.16)" : "rgba(255,255,255,0.03)",
+                                        color: "#fff",
+                                        cursor: "pointer",
+                                        textAlign: "left",
+                                        transition: "all 0.2s"
+                                    }}
+                                >
+                                    <div style={{ fontWeight: 600, fontSize: "13px", display: "flex", alignItems: "center", gap: "6px" }}>
+                                        <Icon name="monitor" size={15} /> Sala Privada
+                                    </div>
+                                    <div style={{ fontSize: "11px", color: "#94a3b8", marginTop: "2px" }}>
+                                        Apenas 1 anfitrião transmite
+                                    </div>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={() => setRoomMode("SUPER")}
+                                    style={{
+                                        padding: "10px 12px",
+                                        borderRadius: "10px",
+                                        border: roomMode === "SUPER" ? "1.5px solid #8b5cf6" : "1px solid rgba(255,255,255,0.12)",
+                                        background: roomMode === "SUPER" ? "rgba(139, 92, 246, 0.18)" : "rgba(255,255,255,0.03)",
+                                        color: "#fff",
+                                        cursor: "pointer",
+                                        textAlign: "left",
+                                        transition: "all 0.2s"
+                                    }}
+                                >
+                                    <div style={{ fontWeight: 600, fontSize: "13px", display: "flex", alignItems: "center", gap: "6px", color: roomMode === "SUPER" ? "#c4b5fd" : "#fff" }}>
+                                        <Icon name="users" size={15} /> Super Sala
+                                    </div>
+                                    <div style={{ fontSize: "11px", color: "#94a3b8", marginTop: "2px" }}>
+                                        Todos transmitem juntos
+                                    </div>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="mt-[14px]">
                             <GlowBorderButton type="submit" disabled={loading} style={{ width: "100%", minHeight: "48px" }}>
                                 {loading ? (
                                     <div style={{
@@ -451,13 +517,18 @@ function Landing() {
                                     </div>
                                 ) : (
                                     <span style={{ display: "flex", alignItems: "center", gap: "8px", justifyContent: "center", width: "100%", color: "#ffffff", fontWeight: 600 }}>
-                                        Criar Sala Privada <Icon name="arrow" size={19} />
+                                        {roomMode === "SUPER" ? "Criar Super Sala" : "Criar Sala Privada"} <Icon name="arrow" size={19} />
                                     </span>
                                 )}
                             </GlowBorderButton>
                         </div>
 
-                        <p className="form-note"><Icon name="shield" size={14} /> Sua sala é privada e expira automaticamente.</p>
+                        <p className="form-note">
+                            <Icon name="shield" size={14} />{" "}
+                            {roomMode === "SUPER"
+                                ? "Qualquer pessoa com o código poderá compartilhar a tela."
+                                : "Sua sala é privada e expira automaticamente."}
+                        </p>
                     </form>
 
                     <div className="form-divider"><span>ou entre em uma transmissão</span></div>
@@ -516,7 +587,7 @@ function Landing() {
             </section>
 
             <footer className="landing-footer relative z-10">
-                ScreenLink <span>•</span> Compartilhamento simples. Colaboração instantânea.
+                GB Screen <span>•</span> Compartilhamento simples. Colaboração instantânea.
             </footer>
 
             {showDonateModal && <DonateModal onClose={() => setShowDonateModal(false)} />}
@@ -527,6 +598,8 @@ function Landing() {
 function RoomHeader({
                         roomId,
                         isHost,
+                        isSuper,
+                        canShare,
                         isSharing,
                         onToggleShare,
                         onToggleParticipants,
@@ -536,6 +609,8 @@ function RoomHeader({
                     }: {
     roomId: string;
     isHost: boolean;
+    isSuper: boolean;
+    canShare: boolean;
     isSharing: boolean;
     onToggleShare: () => void;
     onToggleParticipants: () => void;
@@ -565,9 +640,18 @@ function RoomHeader({
         navigate("/");
     }
 
+    function leaveRoom() {
+        sessionStorage.removeItem(`lk_token_${roomId}`);
+        sessionStorage.removeItem(`lk_ishost_${roomId}`);
+        sessionStorage.removeItem(`lk_mode_${roomId}`);
+        navigate("/");
+    }
+
+    const roleLabel = isHost ? "Anfitrião" : isSuper ? "Participante" : "Espectador";
+
     return (
         <header className="room-header">
-            <Brand role={isHost ? "Anfitrião" : "Espectador"} />
+            <Brand role={roleLabel} isSuper={isSuper} />
             <button className="room-code" onClick={copyCodeOnly} aria-label="Copiar código da sala">
                 <span className={copied ? "copied" : ""}><Icon name={copied ? "check" : "copy"} size={17} /></span>
                 <span>Código: <strong>{roomId}</strong></span>
@@ -583,23 +667,38 @@ function RoomHeader({
                     <Icon name="users" size={18} /> {participantCount} {participantCount === 1 ? "Pessoa" : "Pessoas"}
                 </Button>
 
-                {isHost && (
-                    <>
-                        <Button onClick={onToggleShare}>
-                            <Icon name="radio" size={18} /> {isSharing ? "Parar Transmissão" : "Iniciar Transmissão"}
-                        </Button>
-                        <Button kind="danger" onClick={endRoom}>
-                            <Icon name="x" size={18} /> Encerrar Sala
-                        </Button>
-                    </>
+                {canShare && (
+                    <Button onClick={onToggleShare}>
+                        <Icon name="radio" size={18} /> {isSharing ? "Parar Minha Tela" : "Compartilhar Tela"}
+                    </Button>
+                )}
+
+                {isHost ? (
+                    <Button kind="danger" onClick={endRoom}>
+                        <Icon name="x" size={18} /> Encerrar Sala
+                    </Button>
+                ) : (
+                    <Button kind="ghost" onClick={leaveRoom}>
+                        <Icon name="x" size={18} /> Sair
+                    </Button>
                 )}
             </div>
         </header>
     );
 }
 
-function ParticipantsPanel({ onClose, isHost: currentUserIsHost }: { onClose: () => void; isHost: boolean }) {
+function ParticipantsPanel({
+                               onClose,
+                               isHost: currentUserIsHost,
+                               isSuper
+                           }: {
+    onClose: () => void;
+    isHost: boolean;
+    isSuper: boolean;
+}) {
     const participants = useParticipants();
+    const screenTracks = useTracks([{ source: Track.Source.ScreenShare, withPlaceholder: false }]);
+    const sharingIdentities = new Set(screenTracks.map((t) => t.participant.identity));
 
     return (
         <aside style={{
@@ -615,7 +714,7 @@ function ParticipantsPanel({ onClose, isHost: currentUserIsHost }: { onClose: ()
         }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: "1px solid #253247", paddingBottom: "10px" }}>
                 <h3 style={{ margin: 0, fontSize: "15px", display: "flex", alignItems: "center", gap: "8px" }}>
-                    <Icon name="users" size={18} /> Espectadores ({participants.length})
+                    <Icon name="users" size={18} /> Na Sala ({participants.length})
                 </h3>
                 <button onClick={onClose} style={{ background: "none", border: "none", color: "#94a3b8", cursor: "pointer" }}>
                     <Icon name="x" size={18} />
@@ -624,7 +723,10 @@ function ParticipantsPanel({ onClose, isHost: currentUserIsHost }: { onClose: ()
 
             <div style={{ display: "flex", flexDirection: "column", gap: "8px", maxHeight: "400px", overflowY: "auto" }}>
                 {participants.map((p) => {
-                    const isParticipantHost = p.isLocal ? currentUserIsHost : (p.permissions?.canPublish === true && p.permissions?.canPublishData === true);
+                    const isParticipantHost = p.isLocal
+                        ? currentUserIsHost
+                        : (!isSuper && p.permissions?.canPublish === true);
+                    const isParticipantSharing = sharingIdentities.has(p.identity);
 
                     return (
                         <div key={p.sid} style={{
@@ -636,9 +738,16 @@ function ParticipantsPanel({ onClose, isHost: currentUserIsHost }: { onClose: ()
                             borderRadius: "8px",
                             border: "1px solid rgba(255,255,255,0.06)"
                         }}>
-              <span style={{ fontSize: "13px", fontWeight: 500, color: "#f8fafc" }}>
-                {p.name || p.identity.split("-")[0]}
-              </span>
+                            <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
+                                <span style={{ fontSize: "13px", fontWeight: 500, color: "#f8fafc" }}>
+                                    {p.name || p.identity.split("-")[0]} {p.isLocal ? "(Você)" : ""}
+                                </span>
+                                {isParticipantSharing && (
+                                    <span style={{ fontSize: "10px", color: "#34d399", fontWeight: 600 }}>
+                                        ● Transmitindo tela
+                                    </span>
+                                )}
+                            </div>
 
                             <span style={{
                                 fontSize: "10px",
@@ -649,8 +758,8 @@ function ParticipantsPanel({ onClose, isHost: currentUserIsHost }: { onClose: ()
                                 borderRadius: "4px",
                                 fontWeight: 600
                             }}>
-                {isParticipantHost ? "Anfitrião" : "Convidado"}
-              </span>
+                                {isParticipantHost ? "Anfitrião" : isSuper ? "Membro" : "Convidado"}
+                            </span>
                         </div>
                     );
                 })}
@@ -659,13 +768,145 @@ function ParticipantsPanel({ onClose, isHost: currentUserIsHost }: { onClose: ()
     );
 }
 
+function StreamTile({
+                        trackRef,
+                        isFocused,
+                        isThumbnail,
+                        onToggleFocus,
+                        showFocusButton
+                    }: {
+    trackRef: TrackReference;
+    isFocused: boolean;
+    isThumbnail?: boolean;
+    onToggleFocus: () => void;
+    showFocusButton: boolean;
+}) {
+    const publisherName = trackRef.participant.name || trackRef.participant.identity.split("-")[0];
+    const isLocal = trackRef.participant.isLocal;
+
+    function handleTileFullscreen(e: React.MouseEvent<HTMLButtonElement>) {
+        const container = e.currentTarget.closest(".stream-tile");
+        if (document.fullscreenElement) {
+            document.exitFullscreen();
+        } else {
+            container?.requestFullscreen();
+        }
+    }
+
+    return (
+        <div
+            className="stream-tile"
+            onClick={isThumbnail ? onToggleFocus : undefined}
+            style={{
+                position: "relative",
+                width: "100%",
+                height: isThumbnail ? "130px" : "100%",
+                minHeight: isThumbnail ? "130px" : "260px",
+                background: "#05080f",
+                borderRadius: "12px",
+                overflow: "hidden",
+                border: isFocused ? "2px solid #3b82f6" : "1px solid rgba(255,255,255,0.1)",
+                cursor: isThumbnail ? "pointer" : "default",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center"
+            }}
+        >
+            <VideoTrack
+                trackRef={trackRef}
+                className="livekit-video-track"
+                style={{ width: "100%", height: "100%", objectFit: "contain" }}
+            />
+
+            {/* Badge com o nome de quem está transmitindo */}
+            <div style={{
+                position: "absolute",
+                bottom: "10px",
+                left: "10px",
+                background: "rgba(9, 13, 22, 0.82)",
+                backdropFilter: "blur(6px)",
+                border: "1px solid rgba(255,255,255,0.12)",
+                padding: "4px 10px",
+                borderRadius: "8px",
+                fontSize: "12px",
+                fontWeight: 600,
+                color: "#f8fafc",
+                display: "flex",
+                alignItems: "center",
+                gap: "6px",
+                zIndex: 5
+            }}>
+                <span style={{
+                    width: "7px",
+                    height: "7px",
+                    borderRadius: "50%",
+                    background: "#ef4444",
+                    display: "inline-block"
+                }} />
+                {publisherName} {isLocal ? "(Sua tela)" : ""}
+            </div>
+
+            {/* Controles individuais da tela (Focar / Tela cheia) */}
+            {!isThumbnail && (
+                <div style={{
+                    position: "absolute",
+                    top: "10px",
+                    right: "10px",
+                    display: "flex",
+                    gap: "6px",
+                    zIndex: 5
+                }}>
+                    {showFocusButton && (
+                        <button
+                            type="button"
+                            onClick={onToggleFocus}
+                            style={{
+                                background: isFocused ? "#3b82f6" : "rgba(9, 13, 22, 0.82)",
+                                color: "#fff",
+                                border: "1px solid rgba(255,255,255,0.18)",
+                                borderRadius: "8px",
+                                padding: "5px 10px",
+                                fontSize: "11px",
+                                fontWeight: 600,
+                                cursor: "pointer"
+                            }}
+                        >
+                            {isFocused ? "Voltar à Grade" : "Focar Tela"}
+                        </button>
+                    )}
+
+                    <button
+                        type="button"
+                        onClick={handleTileFullscreen}
+                        title="Tela cheia"
+                        style={{
+                            background: "rgba(9, 13, 22, 0.82)",
+                            color: "#fff",
+                            border: "1px solid rgba(255,255,255,0.18)",
+                            borderRadius: "8px",
+                            padding: "5px 8px",
+                            cursor: "pointer",
+                            display: "flex",
+                            alignItems: "center"
+                        }}
+                    >
+                        <Icon name="expand" size={14} />
+                    </button>
+                </div>
+            )}
+        </div>
+    );
+}
+
 function StreamViewer({
-                          isHost,
+                          canShare,
+                          isSuper,
                           onStart,
                           selectedPreset,
                           onPresetChange
                       }: {
-    isHost: boolean;
+    canShare: boolean;
+    isSuper: boolean;
     onStart: () => void;
     selectedPreset: string;
     onPresetChange: (preset: string) => void;
@@ -673,6 +914,7 @@ function StreamViewer({
     const tracks = useTracks([{ source: Track.Source.ScreenShare, withPlaceholder: false }]);
     const [volume, setVolume] = useState<number>(1);
     const [isMuted, setIsMuted] = useState<boolean>(false);
+    const [focusedIdentity, setFocusedIdentity] = useState<string | null>(null);
 
     useEffect(() => {
         const mediaElements = document.querySelectorAll("video, audio");
@@ -683,14 +925,12 @@ function StreamViewer({
         });
     }, [volume, isMuted, tracks]);
 
-    function toggleFullscreen() {
-        const element = document.querySelector(".player");
-        if (document.fullscreenElement) {
-            document.exitFullscreen();
-        } else {
-            element?.requestFullscreen();
+    // Limpa o foco caso a pessoa em destaque encerre a transmissão
+    useEffect(() => {
+        if (focusedIdentity && !tracks.some((t) => t.participant.identity === focusedIdentity)) {
+            setFocusedIdentity(null);
         }
-    }
+    }, [tracks, focusedIdentity]);
 
     if (tracks.length === 0) {
         return (
@@ -700,13 +940,17 @@ function StreamViewer({
                     <span className="signal signal--two" />
                     <span className="empty-icon"><Icon name="monitor" size={46} /></span>
                 </div>
-                <h2>{isHost ? "Sua tela ainda não está sendo compartilhada" : "Aguardando o anfitrião"}</h2>
+                <h2>
+                    {canShare
+                        ? (isSuper ? "Nenhuma tela sendo compartilhada ainda" : "Sua tela ainda não está sendo compartilhada")
+                        : "Aguardando o anfitrião"}
+                </h2>
                 <p>
-                    {isHost
-                        ? "Clique em “Iniciar Transmissão” no topo para escolher o que deseja compartilhar."
+                    {canShare
+                        ? "Clique em “Compartilhar Tela” para iniciar sua transmissão."
                         : "A transmissão aparecerá aqui assim que o anfitrião compartilhar a tela."}
                 </p>
-                {isHost && (
+                {canShare && (
                     <Button onClick={onStart}>
                         <Icon name="radio" size={18} /> Iniciar agora
                     </Button>
@@ -715,12 +959,86 @@ function StreamViewer({
         );
     }
 
-    return (
-        <>
-            <VideoTrack trackRef={tracks[0]} className="livekit-video-track" />
-            <div className="live-tag"><i /> Transmissão ao vivo</div>
+    const focusedTrack = focusedIdentity
+        ? tracks.find((t) => t.participant.identity === focusedIdentity)
+        : null;
+    const otherTracks = focusedTrack
+        ? tracks.filter((t) => t.participant.identity !== focusedIdentity)
+        : [];
 
-            <div className="viewer-controls" style={{ display: "flex", gap: "12px", alignItems: "center" }}>
+    return (
+        <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", position: "relative" }}>
+            <div className="live-tag" style={{ zIndex: 10 }}>
+                <i /> {tracks.length === 1 ? "1 Transmissão ao vivo" : `${tracks.length} Transmissões simultâneas`}
+            </div>
+
+            {/* Área Principal de Vídeo: Modo Foco ou Modo Grade */}
+            {focusedTrack ? (
+                <div style={{
+                    display: "flex",
+                    gap: "12px",
+                    width: "100%",
+                    height: "100%",
+                    padding: "12px",
+                    paddingBottom: "56px"
+                }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                        <StreamTile
+                            trackRef={focusedTrack}
+                            isFocused={true}
+                            showFocusButton={tracks.length > 1}
+                            onToggleFocus={() => setFocusedIdentity(null)}
+                        />
+                    </div>
+
+                    {otherTracks.length > 0 && (
+                        <div style={{
+                            width: "230px",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: "10px",
+                            overflowY: "auto"
+                        }}>
+                            <span style={{ fontSize: "11px", color: "#94a3b8", fontWeight: 600, textTransform: "uppercase" }}>
+                                Outras telas ({otherTracks.length})
+                            </span>
+                            {otherTracks.map((track) => (
+                                <StreamTile
+                                    key={track.publication.trackSid}
+                                    trackRef={track}
+                                    isFocused={false}
+                                    isThumbnail={true}
+                                    showFocusButton={false}
+                                    onToggleFocus={() => setFocusedIdentity(track.participant.identity)}
+                                />
+                            ))}
+                        </div>
+                    )}
+                </div>
+            ) : (
+                <div style={{
+                    display: "grid",
+                    gridTemplateColumns: tracks.length === 1 ? "1fr" : "repeat(auto-fit, minmax(360px, 1fr))",
+                    gap: "12px",
+                    width: "100%",
+                    height: "100%",
+                    padding: tracks.length > 1 ? "12px" : "0",
+                    paddingBottom: "54px"
+                }}>
+                    {tracks.map((track) => (
+                        <StreamTile
+                            key={track.publication.trackSid}
+                            trackRef={track}
+                            isFocused={false}
+                            showFocusButton={tracks.length > 1}
+                            onToggleFocus={() => setFocusedIdentity(track.participant.identity)}
+                        />
+                    ))}
+                </div>
+            )}
+
+            {/* Barra Inferior de Áudio e Qualidade de Envio */}
+            <div className="viewer-controls" style={{ display: "flex", gap: "12px", alignItems: "center", zIndex: 10 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                     <button
                         type="button"
@@ -741,50 +1059,48 @@ function StreamViewer({
                             setIsMuted(false);
                         }}
                         style={{ width: "80px", cursor: "pointer" }}
-                        title="Ajustar Volume"
+                        title="Ajustar Volume Geral"
                     />
                 </div>
 
-                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                    <Icon name="settings" size={16} />
-                    <select
-                        value={selectedPreset}
-                        onChange={(e) => onPresetChange(e.target.value)}
-                        style={{
-                            background: "rgba(255,255,255,0.12)",
-                            color: "#fff",
-                            border: "1px solid rgba(255,255,255,0.2)",
-                            borderRadius: "6px",
-                            padding: "4px 8px",
-                            fontSize: "12px",
-                            cursor: "pointer"
-                        }}
-                    >
-                        <option value="1080p" style={{ color: "#000" }}>1080p · Alta (FHD)</option>
-                        <option value="720p" style={{ color: "#000" }}>720p · Média (HD)</option>
-                        <option value="480p" style={{ color: "#000" }}>480p · Baixa (Fluida)</option>
-                    </select>
-                </div>
-
-                {!isHost && (
-                    <Button kind="ghost" onClick={toggleFullscreen}>
-                        <Icon name="expand" size={18} /> Tela cheia
-                    </Button>
+                {canShare && (
+                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                        <Icon name="settings" size={16} />
+                        <select
+                            value={selectedPreset}
+                            onChange={(e) => onPresetChange(e.target.value)}
+                            title="Qualidade da sua transmissão"
+                            style={{
+                                background: "rgba(255,255,255,0.12)",
+                                color: "#fff",
+                                border: "1px solid rgba(255,255,255,0.2)",
+                                borderRadius: "6px",
+                                padding: "4px 8px",
+                                fontSize: "12px",
+                                cursor: "pointer"
+                            }}
+                        >
+                            <option value="1080p" style={{ color: "#000" }}>1080p · Alta (FHD)</option>
+                            <option value="720p" style={{ color: "#000" }}>720p · Média (HD)</option>
+                            <option value="480p" style={{ color: "#000" }}>480p · Baixa (Fluida)</option>
+                        </select>
+                    </div>
                 )}
             </div>
-        </>
+        </div>
     );
 }
 
-function RoomContent({ roomId, isHost }: { roomId: string; isHost: boolean }) {
+function RoomContent({ roomId, isHost, isSuper }: { roomId: string; isHost: boolean; isSuper: boolean }) {
     const { localParticipant } = useLocalParticipant();
     const screenShareTracks = useTracks([{ source: Track.Source.ScreenShare, withPlaceholder: false }]);
     const participants = useParticipants();
 
-    const [selectedPreset, setSelectedPreset] = useState<string>("1080p");
+    const [selectedPreset, setSelectedPreset] = useState<string>(isSuper ? "720p" : "1080p");
     const [showParticipants, setShowParticipants] = useState<boolean>(false);
     const [showDonateModal, setShowDonateModal] = useState<boolean>(false);
 
+    const canShare = isHost || isSuper;
     const isSharing = screenShareTracks.some(t => t.participant.identity === localParticipant.identity);
 
     function getPresetResolution(presetName: string): VideoPreset {
@@ -800,6 +1116,8 @@ function RoomContent({ roomId, isHost }: { roomId: string; isHost: boolean }) {
     }
 
     async function handleToggleShare() {
+        if (!canShare) return;
+
         if (isSharing) {
             try {
                 await localParticipant.setScreenShareEnabled(false);
@@ -845,6 +1163,8 @@ function RoomContent({ roomId, isHost }: { roomId: string; isHost: boolean }) {
             <RoomHeader
                 roomId={roomId}
                 isHost={isHost}
+                isSuper={isSuper}
+                canShare={canShare}
                 isSharing={isSharing}
                 onToggleShare={handleToggleShare}
                 onToggleParticipants={() => setShowParticipants(!showParticipants)}
@@ -855,8 +1175,14 @@ function RoomContent({ roomId, isHost }: { roomId: string; isHost: boolean }) {
             <section className="room-main">
                 <div className="room-meta">
                     <div>
-                        <span className="room-kicker">{isHost ? "Sua sala privada" : "Transmissão compartilhada"}</span>
-                        <h1>{isHost ? "Pronto para apresentar?" : "Sala de transmissão"}</h1>
+                        <span className="room-kicker">
+                            {isSuper ? "Super Sala · Transmissão colaborativa" : isHost ? "Sua sala privada" : "Transmissão compartilhada"}
+                        </span>
+                        <h1>
+                            {isSuper
+                                ? "Compartilhem suas telas juntos"
+                                : isHost ? "Pronto para apresentar?" : "Sala de transmissão"}
+                        </h1>
                     </div>
                     <span className="connection connection--live"><i /> Conectado</span>
                 </div>
@@ -864,7 +1190,8 @@ function RoomContent({ roomId, isHost }: { roomId: string; isHost: boolean }) {
                 <div style={{ display: "flex", gap: "20px", alignItems: "flex-start" }}>
                     <div className="player player--live" style={{ flex: 1 }}>
                         <StreamViewer
-                            isHost={isHost}
+                            canShare={canShare}
+                            isSuper={isSuper}
                             onStart={handleToggleShare}
                             selectedPreset={selectedPreset}
                             onPresetChange={handlePresetChange}
@@ -872,7 +1199,7 @@ function RoomContent({ roomId, isHost }: { roomId: string; isHost: boolean }) {
                     </div>
 
                     {showParticipants && (
-                        <ParticipantsPanel onClose={() => setShowParticipants(false)} isHost={isHost} />
+                        <ParticipantsPanel onClose={() => setShowParticipants(false)} isHost={isHost} isSuper={isSuper} />
                     )}
                 </div>
 
@@ -889,6 +1216,9 @@ function RoomContent({ roomId, isHost }: { roomId: string; isHost: boolean }) {
 function Room() {
     const roomId = window.location.pathname.split("/")[2] || "";
     const [token, setToken] = useState<string | null>(null);
+    const [mode, setMode] = useState<RoomMode>(() =>
+        sessionStorage.getItem(`lk_mode_${roomId}`) === "SUPER" ? "SUPER" : "PRIVATE"
+    );
     const [error, setError] = useState("");
 
     const isHost = sessionStorage.getItem(`lk_ishost_${roomId}`) === "true";
@@ -915,7 +1245,13 @@ function Room() {
                 if (!res.ok) throw new Error("Sala encerrada ou não encontrada.");
                 return res.json();
             })
-            .then((data) => setToken(data.token))
+            .then((data) => {
+                const resolvedMode: RoomMode = data.mode === "SUPER" ? "SUPER" : "PRIVATE";
+                sessionStorage.setItem(`lk_token_${roomId}`, data.token);
+                sessionStorage.setItem(`lk_mode_${roomId}`, resolvedMode);
+                setMode(resolvedMode);
+                setToken(data.token);
+            })
             .catch((err) => setError(err.message));
     }, [roomId]);
 
@@ -950,7 +1286,7 @@ function Room() {
             data-lk-theme="default"
             className="room-page"
         >
-            <RoomContent roomId={roomId} isHost={isHost} />
+            <RoomContent roomId={roomId} isHost={isHost} isSuper={mode === "SUPER"} />
             <RoomAudioRenderer />
         </LiveKitRoom>
     );
