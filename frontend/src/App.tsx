@@ -1096,7 +1096,7 @@ function RoomContent({ roomId, isHost, isSuper }: { roomId: string; isHost: bool
     const screenShareTracks = useTracks([{ source: Track.Source.ScreenShare, withPlaceholder: false }]);
     const participants = useParticipants();
 
-    const [selectedPreset, setSelectedPreset] = useState<string>(isSuper ? "720p" : "1080p");
+    const [selectedPreset, setSelectedPreset] = useState<string>("1080p");
     const [showParticipants, setShowParticipants] = useState<boolean>(false);
     const [showDonateModal, setShowDonateModal] = useState<boolean>(false);
 
