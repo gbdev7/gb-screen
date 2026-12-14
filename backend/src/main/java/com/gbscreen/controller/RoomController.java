@@ -137,6 +137,7 @@ public class RoomController {
         return ResponseEntity.ok(new TokenResponse(id, token, null, mode));
     }
 
+
     @PostMapping("/{id}/lock")
     public ResponseEntity> toggleLock(
             @PathVariable String id,
