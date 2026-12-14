@@ -139,7 +139,7 @@ public class RoomController {
 
 
     @PostMapping("/{id}/lock")
-    public ResponseEntity> toggleLock(
+    public ResponseEntity<Object> toggleLock(
             @PathVariable String id,
             @RequestParam boolean locked,
             @RequestHeader(value = "X-Host-Secret", required = false) String secret
