@@ -447,9 +447,9 @@ function Landing() {
     }
 
     const benefits: { icon: IconName; text: string }[] = [
-        { icon: "check", text: "1080p sem paywall" },
-        { icon: "shield", text: "Sem conta ou instalação" },
-        { icon: "spark", text: "Laser ao vivo e multitelas" },
+        { icon: "check", text: "Sem necessidade de conta" },
+        { icon: "shield", text: "Conexão privada e segura" },
+        { icon: "spark", text: "Baixa latência em tempo real" },
     ];
 
     return (
