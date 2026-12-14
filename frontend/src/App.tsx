@@ -1959,7 +1959,7 @@ function InviteWelcomeScreen({
                                 autoFocus
                                 autoComplete="name"
                                 className="text-input"
-                                placeholder="Ex.: Gabriel, Lucas..."
+                                placeholder="Ex.: Gabriel..."
                                 value={guestName}
                                 onChange={(e) => {
                                     setGuestName(e.target.value);
