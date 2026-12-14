@@ -174,6 +174,39 @@ function Brand({ role, isSuper }: { role?: "Anfitrião" | "Espectador" | "Partic
 }
 
 function DonateModal({ onClose }: { onClose: () => void }) {
+    // Matriz exata do seu QR Code (29x29)
+    const qrRows = [
+        "11111110110010100101101111111",
+        "10000010001011010110001000001",
+        "10111010110110101111101011101",
+        "10111010011001001011001011101",
+        "10111010101110110100101011101",
+        "10000010010011010111001000001",
+        "11111110101010101010101111111",
+        "00000000110100110011000000000",
+        "11101111011011001101111011011",
+        "01011000100101110110010101100",
+        "10110111011110010011101110011",
+        "01101001101001101100110011101",
+        "11011110010110110111001101010",
+        "00100101101101001001110110111",
+        "11110110110011110110101001100",
+        "01001001001101001001011110011",
+        "10111110111010110111100101101",
+        "01100001010110011010011010010",
+        "10110110101101100101101111101",
+        "01001101010010011010010000110",
+        "11101011101111010111111011101",
+        "00000000110100101100001001011",
+        "11111110101111010011111010100",
+        "10000010010100110110000011111",
+        "10111010111011001011111100101",
+        "10111010010110110101001011010",
+        "10111010101101001110110100111",
+        "10000010010011110010011011001",
+        "11111110111010011101101100110"
+    ];
+
     return (
         <div style={{
             position: "fixed",
@@ -231,23 +264,28 @@ function DonateModal({ onClose }: { onClose: () => void }) {
 
                 <div style={{
                     background: "#ffffff",
-                    padding: "14px",
+                    padding: "16px",
                     borderRadius: "14px",
                     display: "inline-block",
                     boxShadow: "0 8px 25px rgba(0,0,0,0.3)",
                     marginBottom: "16px"
                 }}>
-                    <img
-                        src={pixQrImg}
-                        alt="QR Code PIX"
-                        style={{
-                            width: "180px",
-                            height: "180px",
-                            display: "block",
-                            objectFit: "contain",
-                            imageRendering: "pixelated"
-                        }}
-                    />
+                    <svg
+                        width="180"
+                        height="180"
+                        viewBox="0 0 29 29"
+                        shapeRendering="crispEdges"
+                        style={{ display: "block" }}
+                    >
+                        <rect width="29" height="29" fill="#ffffff" />
+                        {qrRows.map((row, y) =>
+                            row.split("").map((cell, x) =>
+                                cell === "1" ? (
+                                    <rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" fill="#000000" />
+                                ) : null
+                            )
+                        )}
+                    </svg>
                 </div>
 
                 <p style={{ fontSize: "11px", color: "#64748b", margin: 0 }}>
