@@ -1,19 +1,19 @@
-import { FormEvent, ReactNode, useEffect, useState } from "react";
+import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import {
     LiveKitRoom,
     VideoTrack,
-    RoomAudioRenderer,
+    AudioTrack,
     useTracks,
     useLocalParticipant,
     useParticipants,
+    useRoomContext,
     TrackReference
 } from "@livekit/components-react";
-import { Track, VideoPreset, VideoPresets } from "livekit-client";
+import { RoomEvent, Track, VideoPreset, VideoPresets } from "livekit-client";
 
 import { TextShimmer } from "./components/ui/be-ui-text-animation";
 import { GlowBorderButton } from "./components/ui/glow-border-button";
 import { ShaderAnimation } from "./components/ui/neno-shader";
-import pixQrImg from "./assets/pix.png";
 
 const LIVEKIT_URL = import.meta.env.VITE_LIVEKIT_URL || "wss://gb-screen-2ey4imqq.livekit.cloud";
 
@@ -24,6 +24,22 @@ const API_BASE_URL = RAW_API_URL.endsWith("/api/rooms")
 
 type RoomMode = "PRIVATE" | "SUPER";
 
+interface ChatMessage {
+    id: string;
+    sender: string;
+    text: string;
+    timestamp: string;
+    isLocal: boolean;
+}
+
+interface LaserStroke {
+    id: string;
+    trackSid: string;
+    color: string;
+    points: { x: number; y: number }[];
+    createdAt: number;
+}
+
 type IconName =
     | "arrow"
     | "check"
@@ -32,15 +48,21 @@ type IconName =
     | "github"
     | "heart"
     | "link"
+    | "message"
     | "monitor"
+    | "pen"
+    | "pip"
     | "radio"
+    | "send"
     | "settings"
     | "shield"
     | "spark"
     | "users"
     | "volumeHigh"
     | "volumeMute"
-    | "x";
+    | "x"
+    | "zoomIn"
+    | "zoomOut";
 
 function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
     const paths: Record<IconName, ReactNode> = {
@@ -51,8 +73,12 @@ function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
         github: <path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3.3-.4 6.8-1.6 6.8-7A5.4 5.4 0 0 0 19.4 4 5 5 0 0 0 19.3.5S18.2.1 15 1.8a13.4 13.4 0 0 0-7 0C4.8.1 3.7.5 3.7.5A5 5 0 0 0 3.6 4a5.4 5.4 0 0 0-1.4 3.7c0 5.3 3.5 6.5 6.8 6.9a4.8 4.8 0 0 0-1 3.4v4" />,
         heart: <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />,
         link: <><path d="M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1.1 1.1" /><path d="M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1.1-1.1" /></>,
+        message: <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />,
         monitor: <><rect width="20" height="14" x="2" y="3" rx="2" /><path d="M8 21h8M12 17v4" /></>,
+        pen: <><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /><path d="m15 5 4 4" /></>,
+        pip: <><path d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4" /><rect width="10" height="7" x="12" y="13" rx="2" /></>,
         radio: <><circle cx="12" cy="12" r="2" /><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4" /><path d="M19.1 4.9a10 10 0 0 1 0 14.2M4.9 19.1a10 10 0 0 1 0-14.2" /></>,
+        send: <><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></>,
         settings: <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1Z" /></>,
         shield: <><path d="M20 13c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V5l8-3 8 3Z" /><path d="m9 12 2 2 4-4" /></>,
         spark: <path d="m13 2-2 7H4l6 4-2 9 9-11h-7l3-9Z" />,
@@ -60,6 +86,8 @@ function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
         volumeHigh: <><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><path d="M15.54 8.46a5 5 0 0 1 0 7.07" /><path d="M19.07 4.93a10 10 0 0 1 0 14.14" /></>,
         volumeMute: <><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><line x1="23" y1="9" x2="17" y2="15" /><line x1="17" y1="9" x2="23" y2="15" /></>,
         x: <><path d="m18 6-12 12M6 6l12 12" /></>,
+        zoomIn: <><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /><line x1="11" y1="8" x2="11" y2="14" /><line x1="8" y1="11" x2="14" y2="11" /></>,
+        zoomOut: <><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /><line x1="8" y1="11" x2="14" y2="11" /></>,
     };
 
     return (
@@ -174,7 +202,6 @@ function Brand({ role, isSuper }: { role?: "Anfitrião" | "Espectador" | "Partic
 }
 
 function DonateModal({ onClose }: { onClose: () => void }) {
-    // Matriz exata do seu QR Code (29x29)
     const qrRows = [
         "11111110110010100101101111111",
         "10000010001011010110001000001",
@@ -356,6 +383,11 @@ function Landing() {
             sessionStorage.setItem(`lk_ishost_${data.roomId}`, "true");
             sessionStorage.setItem(`lk_mode_${data.roomId}`, data.mode || roomMode);
 
+            // Copia automaticamente o link de convite pronto ao criar a sala
+            const inviteUrl = `${window.location.origin}/room/${data.roomId}`;
+            navigator.clipboard?.writeText(inviteUrl).catch(() => {});
+            sessionStorage.setItem(`lk_autocopied_${data.roomId}`, "true");
+
             navigate(`/room/${data.roomId}`);
         } catch {
             alert("O servidor backend está inicializando ou indisponível. Aguarde alguns segundos e tente novamente.");
@@ -410,9 +442,9 @@ function Landing() {
     }
 
     const benefits: { icon: IconName; text: string }[] = [
-        { icon: "check", text: "Sem instalação" },
-        { icon: "shield", text: "Link criptografado" },
-        { icon: "spark", text: "Multitelas em tempo real" },
+        { icon: "check", text: "1080p sem paywall" },
+        { icon: "shield", text: "Sem conta ou instalação" },
+        { icon: "spark", text: "Laser ao vivo e multitelas" },
     ];
 
     return (
@@ -455,7 +487,7 @@ function Landing() {
                     </span>
                 </h1>
 
-                <p className="hero-copy">Transmissão em tempo real de alta performance sem necessidade de instalação de software ou cadastro.</p>
+                <p className="hero-copy">Transmissão em Full HD 1080p sem necessidade de instalação de software, conta ou assinatura.</p>
 
                 <div className="create-card">
                     <form onSubmit={createRoom}>
@@ -563,26 +595,26 @@ function Landing() {
                         <p className="form-note">
                             <Icon name="shield" size={14} />{" "}
                             {roomMode === "SUPER"
-                                ? "Qualquer pessoa com o código poderá compartilhar a tela."
-                                : "Sua sala é privada e expira automaticamente."}
+                                ? "Qualquer pessoa com o link poderá compartilhar a tela."
+                                : "O link de convite é copiado automaticamente ao criar."}
                         </p>
                     </form>
 
                     <div className="form-divider"><span>ou entre em uma transmissão</span></div>
 
                     <form className="join-form" onSubmit={joinRoom}>
-                        <label htmlFor="room-code">Código de transmissão</label>
+                        <label htmlFor="room-code">Código ou link de transmissão</label>
                         <div className="join-row">
                             <input
                                 id="room-code"
-                                aria-label="Código de transmissão"
+                                aria-label="Código ou link de transmissão"
                                 autoComplete="off"
                                 className="text-input code-input"
                                 onChange={(event) => {
                                     setRoomCode(event.target.value);
                                     setCodeError("");
                                 }}
-                                placeholder="Ex.: s-e9185203"
+                                placeholder="Ex.: s-e9185203 ou cole o link"
                                 value={roomCode}
                                 disabled={loading}
                             />
@@ -642,6 +674,9 @@ function RoomHeader({
                         onToggleParticipants,
                         participantCount,
                         showParticipants,
+                        onToggleChat,
+                        unreadCount,
+                        showChat,
                         onOpenDonate
                     }: {
     roomId: string;
@@ -653,14 +688,34 @@ function RoomHeader({
     onToggleParticipants: () => void;
     participantCount: number;
     showParticipants: boolean;
+    onToggleChat: () => void;
+    unreadCount: number;
+    showChat: boolean;
     onOpenDonate: () => void;
 }) {
-    const [copied, setCopied] = useState(false);
+    const [copiedCode, setCopiedCode] = useState(false);
+    const [copiedLink, setCopiedLink] = useState(() => {
+        const auto = sessionStorage.getItem(`lk_autocopied_${roomId}`) === "true";
+        if (auto) sessionStorage.removeItem(`lk_autocopied_${roomId}`);
+        return auto;
+    });
+
+    useEffect(() => {
+        if (!copiedLink) return;
+        const timer = window.setTimeout(() => setCopiedLink(false), 2600);
+        return () => window.clearTimeout(timer);
+    }, [copiedLink]);
 
     async function copyCodeOnly() {
         await navigator.clipboard?.writeText(roomId);
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 1800);
+        setCopiedCode(true);
+        window.setTimeout(() => setCopiedCode(false), 1800);
+    }
+
+    async function copyInviteLink() {
+        const inviteUrl = `${window.location.origin}/room/${roomId}`;
+        await navigator.clipboard?.writeText(inviteUrl);
+        setCopiedLink(true);
     }
 
     async function endRoom() {
@@ -689,15 +744,59 @@ function RoomHeader({
     return (
         <header className="room-header">
             <Brand role={roleLabel} isSuper={isSuper} />
-            <button className="room-code" onClick={copyCodeOnly} aria-label="Copiar código da sala">
-                <span className={copied ? "copied" : ""}><Icon name={copied ? "check" : "copy"} size={17} /></span>
-                <span>Código: <strong>{roomId}</strong></span>
-                <small>{copied ? "Copiado!" : "Copiar código"}</small>
-            </button>
+
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <button
+                    className="room-code"
+                    onClick={copyInviteLink}
+                    aria-label="Copiar link de convite"
+                    style={{
+                        borderColor: copiedLink ? "rgba(34, 197, 94, 0.5)" : "rgba(59, 130, 246, 0.45)",
+                        background: copiedLink ? "rgba(34, 197, 94, 0.14)" : "rgba(59, 130, 246, 0.14)"
+                    }}
+                >
+                    <span className={copiedLink ? "copied" : ""}>
+                        <Icon name={copiedLink ? "check" : "link"} size={16} />
+                    </span>
+                    <span style={{ fontWeight: 600 }}>
+                        {copiedLink ? "Link Copiado!" : "Copiar Link de Convite"}
+                    </span>
+                </button>
+
+                <button className="room-code" onClick={copyCodeOnly} aria-label="Copiar código da sala">
+                    <span className={copiedCode ? "copied" : ""}><Icon name={copiedCode ? "check" : "copy"} size={16} /></span>
+                    <span>Código: <strong>{roomId}</strong></span>
+                    <small>{copiedCode ? "Copiado!" : "Copiar"}</small>
+                </button>
+            </div>
 
             <div className="header-actions">
                 <Button kind="ghost" onClick={onOpenDonate} style={{ color: "#ef4444", borderColor: "rgba(239, 68, 68, 0.3)" }}>
                     <Icon name="heart" size={17} /> Apoiar
+                </Button>
+
+                <Button
+                    kind="ghost"
+                    onClick={onToggleChat}
+                    style={{
+                        borderColor: showChat ? "#3b82f6" : undefined,
+                        position: "relative"
+                    }}
+                >
+                    <Icon name="message" size={17} /> Chat
+                    {unreadCount > 0 && !showChat && (
+                        <span style={{
+                            background: "#ef4444",
+                            color: "#fff",
+                            fontSize: "10px",
+                            fontWeight: 700,
+                            borderRadius: "999px",
+                            padding: "1px 6px",
+                            marginLeft: "4px"
+                        }}>
+                            {unreadCount}
+                        </span>
+                    )}
                 </Button>
 
                 <Button kind="ghost" onClick={onToggleParticipants} style={{ borderColor: showParticipants ? "#3b82f6" : undefined }}>
@@ -805,35 +904,251 @@ function ParticipantsPanel({
     );
 }
 
+function ChatPanel({
+                       messages,
+                       onSendMessage,
+                       onClose
+                   }: {
+    messages: ChatMessage[];
+    onSendMessage: (text: string) => void;
+    onClose: () => void;
+}) {
+    const [draft, setDraft] = useState("");
+    const endRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        endRef.current?.scrollIntoView({ behavior: "smooth" });
+    }, [messages]);
+
+    function handleSubmit(e: FormEvent) {
+        e.preventDefault();
+        if (!draft.trim()) return;
+        onSendMessage(draft.trim());
+        setDraft("");
+    }
+
+    return (
+        <aside style={{
+            width: "300px",
+            background: "#0d1420",
+            border: "1px solid #253247",
+            borderRadius: "18px",
+            padding: "16px",
+            display: "flex",
+            flexDirection: "column",
+            gap: "12px",
+            boxShadow: "0 20px 50px rgba(0,0,0,0.4)",
+            height: "480px"
+        }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: "1px solid #253247", paddingBottom: "10px" }}>
+                <h3 style={{ margin: 0, fontSize: "15px", display: "flex", alignItems: "center", gap: "8px" }}>
+                    <Icon name="message" size={17} /> Chat da Sala
+                </h3>
+                <button onClick={onClose} style={{ background: "none", border: "none", color: "#94a3b8", cursor: "pointer" }}>
+                    <Icon name="x" size={18} />
+                </button>
+            </div>
+
+            <div style={{
+                flex: 1,
+                overflowY: "auto",
+                display: "flex",
+                flexDirection: "column",
+                gap: "8px",
+                paddingRight: "4px"
+            }}>
+                {messages.length === 0 ? (
+                    <div style={{ margin: "auto", textAlign: "center", color: "#64748b", fontSize: "12px", padding: "16px" }}>
+                        Nenhuma mensagem ainda.<br />As mensagens somem ao encerrar a sala.
+                    </div>
+                ) : (
+                    messages.map((msg) => (
+                        <div
+                            key={msg.id}
+                            style={{
+                                alignSelf: msg.isLocal ? "flex-end" : "flex-start",
+                                maxWidth: "85%",
+                                background: msg.isLocal ? "rgba(59, 130, 246, 0.22)" : "rgba(255, 255, 255, 0.06)",
+                                border: msg.isLocal ? "1px solid rgba(59, 130, 246, 0.38)" : "1px solid rgba(255, 255, 255, 0.08)",
+                                borderRadius: "12px",
+                                padding: "8px 11px"
+                            }}
+                        >
+                            <div style={{ display: "flex", justifyContent: "space-between", gap: "8px", marginBottom: "3px" }}>
+                                <span style={{ fontSize: "11px", fontWeight: 600, color: msg.isLocal ? "#93c5fd" : "#cbd5e1" }}>
+                                    {msg.isLocal ? "Você" : msg.sender}
+                                </span>
+                                <span style={{ fontSize: "10px", color: "#64748b" }}>{msg.timestamp}</span>
+                            </div>
+                            <p style={{ margin: 0, fontSize: "13px", color: "#f8fafc", wordBreak: "break-word", lineHeight: 1.4 }}>
+                                {msg.text}
+                            </p>
+                        </div>
+                    ))
+                )}
+                <div ref={endRef} />
+            </div>
+
+            <form onSubmit={handleSubmit} style={{ display: "flex", gap: "6px" }}>
+                <input
+                    type="text"
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    placeholder="Enviar mensagem ou link..."
+                    className="text-input"
+                    style={{ padding: "8px 12px", fontSize: "13px", flex: 1 }}
+                />
+                <Button type="submit" style={{ padding: "8px 12px" }}>
+                    <Icon name="send" size={15} />
+                </Button>
+            </form>
+        </aside>
+    );
+}
+
 function StreamTile({
                         trackRef,
+                        audioTrackRef,
                         isFocused,
                         isThumbnail,
                         onToggleFocus,
-                        showFocusButton
+                        showFocusButton,
+                        laserStrokes,
+                        onPublishLaserStroke
                     }: {
     trackRef: TrackReference;
+    audioTrackRef?: TrackReference;
     isFocused: boolean;
     isThumbnail?: boolean;
     onToggleFocus: () => void;
     showFocusButton: boolean;
+    laserStrokes: LaserStroke[];
+    onPublishLaserStroke: (trackSid: string, points: { x: number; y: number }[]) => void;
 }) {
     const publisherName = trackRef.participant.name || trackRef.participant.identity.split("-")[0];
     const isLocal = trackRef.participant.isLocal;
+    const trackSid = trackRef.publication.trackSid;
 
-    function handleTileFullscreen(e: React.MouseEvent<HTMLButtonElement>) {
-        const container = e.currentTarget.closest(".stream-tile");
-        if (document.fullscreenElement) {
-            document.exitFullscreen();
-        } else {
-            container?.requestFullscreen();
+    // Volume individual por tela
+    const [volume, setVolume] = useState<number>(1);
+    const [isMuted, setIsMuted] = useState<boolean>(false);
+
+    // Zoom & Pan individual por tela
+    const [zoom, setZoom] = useState<number>(1);
+    const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+    const [isPanning, setIsPanning] = useState<boolean>(false);
+    const panStartRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
+    // Caneta Laser ao vivo
+    const [laserMode, setLaserMode] = useState<boolean>(false);
+    const [currentPoints, setCurrentPoints] = useState<{ x: number; y: number }[]>([]);
+    const isDrawingRef = useRef<boolean>(false);
+
+    const tileRef = useRef<HTMLDivElement>(null);
+
+    function handleWheel(e: React.WheelEvent<HTMLDivElement>) {
+        if (isThumbnail) return;
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 0.25 : -0.25;
+        setZoom((prev) => {
+            const next = Math.min(4, Math.max(1, Number((prev + delta).toFixed(2))));
+            if (next === 1) setPan({ x: 0, y: 0 });
+            return next;
+        });
+    }
+
+    function resetZoom() {
+        setZoom(1);
+        setPan({ x: 0, y: 0 });
+    }
+
+    function getNormalizedPoint(e: React.MouseEvent<HTMLDivElement>): { x: number; y: number } | null {
+        const rect = tileRef.current?.getBoundingClientRect();
+        if (!rect) return null;
+        return {
+            x: Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)),
+            y: Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height))
+        };
+    }
+
+    function handleMouseDown(e: React.MouseEvent<HTMLDivElement>) {
+        if (isThumbnail || e.button !== 0) return;
+
+        if (laserMode) {
+            isDrawingRef.current = true;
+            const pt = getNormalizedPoint(e);
+            if (pt) setCurrentPoints([pt]);
+            return;
+        }
+
+        if (zoom > 1) {
+            setIsPanning(true);
+            panStartRef.current = { x: e.clientX - pan.x, y: e.clientY - pan.y };
         }
     }
 
+    function handleMouseMove(e: React.MouseEvent<HTMLDivElement>) {
+        if (laserMode && isDrawingRef.current) {
+            const pt = getNormalizedPoint(e);
+            if (pt) setCurrentPoints((prev) => [...prev, pt]);
+            return;
+        }
+
+        if (isPanning && zoom > 1) {
+            setPan({
+                x: e.clientX - panStartRef.current.x,
+                y: e.clientY - panStartRef.current.y
+            });
+        }
+    }
+
+    function handleMouseUp() {
+        if (laserMode && isDrawingRef.current) {
+            isDrawingRef.current = false;
+            if (currentPoints.length > 1) {
+                onPublishLaserStroke(trackSid, currentPoints);
+            }
+            setCurrentPoints([]);
+        }
+        if (isPanning) {
+            setIsPanning(false);
+        }
+    }
+
+    async function handlePictureInPicture() {
+        const videoEl = tileRef.current?.querySelector("video");
+        if (!videoEl) return;
+        try {
+            if (document.pictureInPictureElement) {
+                await document.exitPictureInPicture();
+            } else if (document.pictureInPictureEnabled) {
+                await videoEl.requestPictureInPicture();
+            }
+        } catch (err) {
+            console.error("Picture-in-Picture indisponível:", err);
+        }
+    }
+
+    function handleTileFullscreen() {
+        if (document.fullscreenElement) {
+            document.exitFullscreen();
+        } else {
+            tileRef.current?.requestFullscreen();
+        }
+    }
+
+    const tileStrokes = laserStrokes.filter((s) => s.trackSid === trackSid);
+
     return (
         <div
+            ref={tileRef}
             className="stream-tile"
             onClick={isThumbnail ? onToggleFocus : undefined}
+            onWheel={handleWheel}
+            onMouseDown={handleMouseDown}
+            onMouseMove={handleMouseMove}
+            onMouseUp={handleMouseUp}
+            onMouseLeave={handleMouseUp}
             style={{
                 position: "relative",
                 width: "100%",
@@ -842,36 +1157,108 @@ function StreamTile({
                 background: "#05080f",
                 borderRadius: "12px",
                 overflow: "hidden",
-                border: isFocused ? "2px solid #3b82f6" : "1px solid rgba(255,255,255,0.1)",
-                cursor: isThumbnail ? "pointer" : "default",
+                border: laserMode
+                    ? "2px solid #f43f5e"
+                    : isFocused
+                        ? "2px solid #3b82f6"
+                        : "1px solid rgba(255,255,255,0.1)",
+                cursor: isThumbnail
+                    ? "pointer"
+                    : laserMode
+                        ? "crosshair"
+                        : zoom > 1
+                            ? (isPanning ? "grabbing" : "grab")
+                            : "default",
                 display: "flex",
                 alignItems: "center",
-                justifyContent: "center"
+                justifyContent: "center",
+                userSelect: "none"
             }}
         >
-            <VideoTrack
-                trackRef={trackRef}
-                className="livekit-video-track"
-                style={{ width: "100%", height: "100%", objectFit: "contain" }}
-            />
+            {/* Renderiza o áudio desta tela com volume individual */}
+            {audioTrackRef && !isLocal && (
+                <AudioTrack
+                    trackRef={audioTrackRef}
+                    volume={isMuted ? 0 : volume}
+                />
+            )}
 
-            <div style={{
-                position: "absolute",
-                bottom: "10px",
-                left: "10px",
-                background: "rgba(9, 13, 22, 0.82)",
-                backdropFilter: "blur(6px)",
-                border: "1px solid rgba(255,255,255,0.12)",
-                padding: "4px 10px",
-                borderRadius: "8px",
-                fontSize: "12px",
-                fontWeight: 600,
-                color: "#f8fafc",
-                display: "flex",
-                alignItems: "center",
-                gap: "6px",
-                zIndex: 5
-            }}>
+            <div
+                style={{
+                    width: "100%",
+                    height: "100%",
+                    transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                    transformOrigin: "center center",
+                    transition: isPanning ? "none" : "transform 0.1s ease-out"
+                }}
+            >
+                <VideoTrack
+                    trackRef={trackRef}
+                    className="livekit-video-track"
+                    style={{ width: "100%", height: "100%", objectFit: "contain" }}
+                />
+
+                {/* Camada SVG da Caneta Laser */}
+                {!isThumbnail && (tileStrokes.length > 0 || currentPoints.length > 1) && (
+                    <svg
+                        viewBox="0 0 100 100"
+                        preserveAspectRatio="none"
+                        style={{
+                            position: "absolute",
+                            inset: 0,
+                            width: "100%",
+                            height: "100%",
+                            pointerEvents: "none",
+                            zIndex: 4
+                        }}
+                    >
+                        {tileStrokes.map((stroke) => (
+                            <polyline
+                                key={stroke.id}
+                                fill="none"
+                                stroke={stroke.color}
+                                strokeWidth="0.7"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                points={stroke.points.map((p) => `${p.x * 100},${p.y * 100}`).join(" ")}
+                                style={{ filter: `drop-shadow(0 0 2px ${stroke.color})` }}
+                            />
+                        ))}
+                        {currentPoints.length > 1 && (
+                            <polyline
+                                fill="none"
+                                stroke="#f43f5e"
+                                strokeWidth="0.7"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                points={currentPoints.map((p) => `${p.x * 100},${p.y * 100}`).join(" ")}
+                            />
+                        )}
+                    </svg>
+                )}
+            </div>
+
+            {/* Badge com o nome e controle de volume individual */}
+            <div
+                onMouseDown={(e) => e.stopPropagation()}
+                style={{
+                    position: "absolute",
+                    bottom: "10px",
+                    left: "10px",
+                    background: "rgba(9, 13, 22, 0.85)",
+                    backdropFilter: "blur(6px)",
+                    border: "1px solid rgba(255,255,255,0.12)",
+                    padding: "5px 10px",
+                    borderRadius: "8px",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    color: "#f8fafc",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    zIndex: 5
+                }}
+            >
                 <span style={{
                     width: "7px",
                     height: "7px",
@@ -879,18 +1266,110 @@ function StreamTile({
                     background: "#ef4444",
                     display: "inline-block"
                 }} />
-                {publisherName} {isLocal ? "(Sua tela)" : ""}
+                <span>{publisherName} {isLocal ? "(Sua tela)" : ""}</span>
+
+                {/* Volume individual para telas remotas */}
+                {!isThumbnail && !isLocal && (
+                    <div style={{ display: "flex", alignItems: "center", gap: "5px", marginLeft: "4px", borderLeft: "1px solid rgba(255,255,255,0.15)", paddingLeft: "8px" }}>
+                        <button
+                            type="button"
+                            onClick={() => setIsMuted(!isMuted)}
+                            title={isMuted ? "Ativar som desta tela" : "Mutar esta tela"}
+                            style={{ background: "none", border: "none", color: "#fff", cursor: "pointer", display: "flex", padding: 0 }}
+                        >
+                            <Icon name={isMuted || volume === 0 ? "volumeMute" : "volumeHigh"} size={14} />
+                        </button>
+                        <input
+                            type="range"
+                            min="0"
+                            max="1"
+                            step="0.05"
+                            value={isMuted ? 0 : volume}
+                            onChange={(e) => {
+                                setVolume(parseFloat(e.target.value));
+                                setIsMuted(false);
+                            }}
+                            style={{ width: "56px", cursor: "pointer" }}
+                            title={`Volume de ${publisherName}`}
+                        />
+                    </div>
+                )}
             </div>
 
+            {/* Barra superior direita da tela (Laser, Zoom, PiP, Foco, Tela cheia) */}
             {!isThumbnail && (
-                <div style={{
-                    position: "absolute",
-                    top: "10px",
-                    right: "10px",
-                    display: "flex",
-                    gap: "6px",
-                    zIndex: 5
-                }}>
+                <div
+                    onMouseDown={(e) => e.stopPropagation()}
+                    style={{
+                        position: "absolute",
+                        top: "10px",
+                        right: "10px",
+                        display: "flex",
+                        gap: "6px",
+                        zIndex: 5,
+                        flexWrap: "wrap",
+                        justifyContent: "flex-end"
+                    }}
+                >
+                    <button
+                        type="button"
+                        onClick={() => setLaserMode(!laserMode)}
+                        title="Caneta Laser (desenhe na tela para apontar algo)"
+                        style={{
+                            background: laserMode ? "#f43f5e" : "rgba(9, 13, 22, 0.82)",
+                            color: "#fff",
+                            border: "1px solid rgba(255,255,255,0.18)",
+                            borderRadius: "8px",
+                            padding: "5px 9px",
+                            fontSize: "11px",
+                            fontWeight: 600,
+                            cursor: "pointer",
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "4px"
+                        }}
+                    >
+                        <Icon name="pen" size={13} /> {laserMode ? "Laser Ativo" : "Laser"}
+                    </button>
+
+                    <div style={{
+                        display: "flex",
+                        alignItems: "center",
+                        background: "rgba(9, 13, 22, 0.82)",
+                        border: "1px solid rgba(255,255,255,0.18)",
+                        borderRadius: "8px",
+                        overflow: "hidden"
+                    }}>
+                        <button
+                            type="button"
+                            onClick={() => setZoom((z) => {
+                                const next = Math.max(1, Number((z - 0.25).toFixed(2)));
+                                if (next === 1) setPan({ x: 0, y: 0 });
+                                return next;
+                            })}
+                            title="Diminuir zoom"
+                            style={{ background: "none", border: "none", color: "#fff", padding: "5px 7px", cursor: "pointer", display: "flex" }}
+                        >
+                            <Icon name="zoomOut" size={13} />
+                        </button>
+                        <button
+                            type="button"
+                            onClick={resetZoom}
+                            title="Resetar zoom (ou use o scroll do mouse)"
+                            style={{ background: "none", border: "none", color: "#cbd5e1", fontSize: "11px", fontWeight: 600, padding: "0 4px", cursor: "pointer" }}
+                        >
+                            {Math.round(zoom * 100)}%
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))))}
+                            title="Aumentar zoom"
+                            style={{ background: "none", border: "none", color: "#fff", padding: "5px 7px", cursor: "pointer", display: "flex" }}
+                        >
+                            <Icon name="zoomIn" size={13} />
+                        </button>
+                    </div>
+
                     {showFocusButton && (
                         <button
                             type="button"
@@ -906,9 +1385,27 @@ function StreamTile({
                                 cursor: "pointer"
                             }}
                         >
-                            {isFocused ? "Voltar à Grade" : "Focar Tela"}
+                            {isFocused ? "Voltar à Grade" : "Focar"}
                         </button>
                     )}
+
+                    <button
+                        type="button"
+                        onClick={handlePictureInPicture}
+                        title="Mini-janela flutuante (Picture-in-Picture)"
+                        style={{
+                            background: "rgba(9, 13, 22, 0.82)",
+                            color: "#fff",
+                            border: "1px solid rgba(255,255,255,0.18)",
+                            borderRadius: "8px",
+                            padding: "5px 8px",
+                            cursor: "pointer",
+                            display: "flex",
+                            alignItems: "center"
+                        }}
+                    >
+                        <Icon name="pip" size={14} />
+                    </button>
 
                     <button
                         type="button"
@@ -938,35 +1435,33 @@ function StreamViewer({
                           isSuper,
                           onStart,
                           selectedPreset,
-                          onPresetChange
+                          onPresetChange,
+                          laserStrokes,
+                          onPublishLaserStroke
                       }: {
     canShare: boolean;
     isSuper: boolean;
     onStart: () => void;
     selectedPreset: string;
     onPresetChange: (preset: string) => void;
+    laserStrokes: LaserStroke[];
+    onPublishLaserStroke: (trackSid: string, points: { x: number; y: number }[]) => void;
 }) {
-    const tracks = useTracks([{ source: Track.Source.ScreenShare, withPlaceholder: false }]);
-    const [volume, setVolume] = useState<number>(1);
-    const [isMuted, setIsMuted] = useState<boolean>(false);
+    const screenVideoTracks = useTracks([{ source: Track.Source.ScreenShare, withPlaceholder: false }]);
+    const screenAudioTracks = useTracks([{ source: Track.Source.ScreenShareAudio, withPlaceholder: false }]);
     const [focusedIdentity, setFocusedIdentity] = useState<string | null>(null);
 
     useEffect(() => {
-        const mediaElements = document.querySelectorAll("video, audio");
-        mediaElements.forEach((el) => {
-            if (el instanceof HTMLMediaElement) {
-                el.volume = isMuted ? 0 : volume;
-            }
-        });
-    }, [volume, isMuted, tracks]);
-
-    useEffect(() => {
-        if (focusedIdentity && !tracks.some((t) => t.participant.identity === focusedIdentity)) {
+        if (focusedIdentity && !screenVideoTracks.some((t) => t.participant.identity === focusedIdentity)) {
             setFocusedIdentity(null);
         }
-    }, [tracks, focusedIdentity]);
+    }, [screenVideoTracks, focusedIdentity]);
 
-    if (tracks.length === 0) {
+    function getAudioForParticipant(identity: string): TrackReference | undefined {
+        return screenAudioTracks.find((t) => t.participant.identity === identity);
+    }
+
+    if (screenVideoTracks.length === 0) {
         return (
             <div className="empty-state">
                 <div className="empty-visual">
@@ -981,7 +1476,7 @@ function StreamViewer({
                 </h2>
                 <p>
                     {canShare
-                        ? "Clique em “Compartilhar Tela” para iniciar sua transmissão."
+                        ? "Clique em “Compartilhar Tela” para transmitir em 1080p."
                         : "A transmissão aparecerá aqui assim que o anfitrião compartilhar a tela."}
                 </p>
                 {canShare && (
@@ -994,16 +1489,16 @@ function StreamViewer({
     }
 
     const focusedTrack = focusedIdentity
-        ? tracks.find((t) => t.participant.identity === focusedIdentity)
+        ? screenVideoTracks.find((t) => t.participant.identity === focusedIdentity)
         : null;
     const otherTracks = focusedTrack
-        ? tracks.filter((t) => t.participant.identity !== focusedIdentity)
+        ? screenVideoTracks.filter((t) => t.participant.identity !== focusedIdentity)
         : [];
 
     return (
         <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", position: "relative" }}>
             <div className="live-tag" style={{ zIndex: 10 }}>
-                <i /> {tracks.length === 1 ? "1 Transmissão ao vivo" : `${tracks.length} Transmissões simultâneas`}
+                <i /> {screenVideoTracks.length === 1 ? "1 Transmissão ao vivo" : `${screenVideoTracks.length} Transmissões simultâneas`}
             </div>
 
             {focusedTrack ? (
@@ -1013,14 +1508,17 @@ function StreamViewer({
                     width: "100%",
                     height: "100%",
                     padding: "12px",
-                    paddingBottom: "56px"
+                    paddingBottom: canShare ? "56px" : "12px"
                 }}>
                     <div style={{ flex: 1, minWidth: 0 }}>
                         <StreamTile
                             trackRef={focusedTrack}
+                            audioTrackRef={getAudioForParticipant(focusedTrack.participant.identity)}
                             isFocused={true}
-                            showFocusButton={tracks.length > 1}
+                            showFocusButton={screenVideoTracks.length > 1}
                             onToggleFocus={() => setFocusedIdentity(null)}
+                            laserStrokes={laserStrokes}
+                            onPublishLaserStroke={onPublishLaserStroke}
                         />
                     </div>
 
@@ -1039,10 +1537,13 @@ function StreamViewer({
                                 <StreamTile
                                     key={track.publication.trackSid}
                                     trackRef={track}
+                                    audioTrackRef={getAudioForParticipant(track.participant.identity)}
                                     isFocused={false}
                                     isThumbnail={true}
                                     showFocusButton={false}
                                     onToggleFocus={() => setFocusedIdentity(track.participant.identity)}
+                                    laserStrokes={laserStrokes}
+                                    onPublishLaserStroke={onPublishLaserStroke}
                                 />
                             ))}
                         </div>
@@ -1051,91 +1552,74 @@ function StreamViewer({
             ) : (
                 <div style={{
                     display: "grid",
-                    gridTemplateColumns: tracks.length === 1 ? "1fr" : "repeat(auto-fit, minmax(360px, 1fr))",
+                    gridTemplateColumns: screenVideoTracks.length === 1 ? "1fr" : "repeat(auto-fit, minmax(360px, 1fr))",
                     gap: "12px",
                     width: "100%",
                     height: "100%",
-                    padding: tracks.length > 1 ? "12px" : "0",
-                    paddingBottom: "54px"
+                    padding: screenVideoTracks.length > 1 ? "12px" : "0",
+                    paddingBottom: canShare ? "54px" : "0"
                 }}>
-                    {tracks.map((track) => (
+                    {screenVideoTracks.map((track) => (
                         <StreamTile
                             key={track.publication.trackSid}
                             trackRef={track}
+                            audioTrackRef={getAudioForParticipant(track.participant.identity)}
                             isFocused={false}
-                            showFocusButton={tracks.length > 1}
+                            showFocusButton={screenVideoTracks.length > 1}
                             onToggleFocus={() => setFocusedIdentity(track.participant.identity)}
+                            laserStrokes={laserStrokes}
+                            onPublishLaserStroke={onPublishLaserStroke}
                         />
                     ))}
                 </div>
             )}
 
-            <div className="viewer-controls" style={{ display: "flex", gap: "12px", alignItems: "center", zIndex: 10 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                    <button
-                        type="button"
-                        onClick={() => setIsMuted(!isMuted)}
-                        style={{ background: "transparent", border: "none", color: "#fff", cursor: "pointer", display: "flex", alignItems: "center" }}
-                        title={isMuted ? "Desmutar" : "Mutar"}
-                    >
-                        <Icon name={isMuted || volume === 0 ? "volumeMute" : "volumeHigh"} size={18} />
-                    </button>
-                    <input
-                        type="range"
-                        min="0"
-                        max="1"
-                        step="0.05"
-                        value={isMuted ? 0 : volume}
-                        onChange={(e) => {
-                            setVolume(parseFloat(e.target.value));
-                            setIsMuted(false);
+            {/* Seletor de Qualidade de Transmissão */}
+            {canShare && (
+                <div className="viewer-controls" style={{ display: "flex", gap: "10px", alignItems: "center", zIndex: 10 }}>
+                    <Icon name="settings" size={16} />
+                    <select
+                        value={selectedPreset}
+                        onChange={(e) => onPresetChange(e.target.value)}
+                        title="Qualidade da sua transmissão"
+                        style={{
+                            background: "rgba(255,255,255,0.12)",
+                            color: "#fff",
+                            border: "1px solid rgba(255,255,255,0.2)",
+                            borderRadius: "6px",
+                            padding: "4px 8px",
+                            fontSize: "12px",
+                            cursor: "pointer"
                         }}
-                        style={{ width: "80px", cursor: "pointer" }}
-                        title="Ajustar Volume Geral"
-                    />
+                    >
+                        <option value="1080p" style={{ color: "#000" }}>1080p · Full HD (Livre)</option>
+                        <option value="720p" style={{ color: "#000" }}>720p · HD</option>
+                        <option value="480p" style={{ color: "#000" }}>480p · Fluida</option>
+                    </select>
                 </div>
-
-                {canShare && (
-                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                        <Icon name="settings" size={16} />
-                        <select
-                            value={selectedPreset}
-                            onChange={(e) => onPresetChange(e.target.value)}
-                            title="Qualidade da sua transmissão"
-                            style={{
-                                background: "rgba(255,255,255,0.12)",
-                                color: "#fff",
-                                border: "1px solid rgba(255,255,255,0.2)",
-                                borderRadius: "6px",
-                                padding: "4px 8px",
-                                fontSize: "12px",
-                                cursor: "pointer"
-                            }}
-                        >
-                            <option value="1080p" style={{ color: "#000" }}>1080p · Alta (FHD)</option>
-                            <option value="720p" style={{ color: "#000" }}>720p · Média (HD)</option>
-                            <option value="480p" style={{ color: "#000" }}>480p · Baixa (Fluida)</option>
-                        </select>
-                    </div>
-                )}
-            </div>
+            )}
         </div>
     );
 }
 
 function RoomContent({ roomId, isHost, isSuper }: { roomId: string; isHost: boolean; isSuper: boolean }) {
+    const room = useRoomContext();
     const { localParticipant } = useLocalParticipant();
     const screenShareTracks = useTracks([{ source: Track.Source.ScreenShare, withPlaceholder: false }]);
     const participants = useParticipants();
 
     const [selectedPreset, setSelectedPreset] = useState<string>("1080p");
     const [showParticipants, setShowParticipants] = useState<boolean>(false);
+    const [showChat, setShowChat] = useState<boolean>(false);
+    const [unreadCount, setUnreadCount] = useState<number>(0);
+    const [messages, setMessages] = useState<ChatMessage[]>([]);
+    const [laserStrokes, setLaserStrokes] = useState<LaserStroke[]>([]);
     const [showDonateModal, setShowDonateModal] = useState<boolean>(false);
 
     const canShare = isHost || isSuper;
     const isSharing = screenShareTracks.some(t => t.participant.identity === localParticipant.identity);
 
-    // Mantém o backend do Render acordado enquanto a sala estiver em uso
+    // Heartbeat para manter o servidor Render acordado durante a sessão
     useEffect(() => {
         const keepAlive = window.setInterval(() => {
             fetch(`${API_BASE_URL}/ping`).catch(() => {});
@@ -1143,6 +1627,93 @@ function RoomContent({ roomId, isHost, isSuper }: { roomId: string; isHost: bool
 
         return () => window.clearInterval(keepAlive);
     }, []);
+
+    // Escuta mensagens de Chat e traços de Caneta Laser via LiveKit DataChannel
+    useEffect(() => {
+        const decoder = new TextDecoder();
+
+        function handleDataReceived(payload: Uint8Array, participant?: { name?: string; identity: string }) {
+            try {
+                const parsed = JSON.parse(decoder.decode(payload));
+                if (parsed.type === "CHAT") {
+                    const senderName = participant?.name || participant?.identity.split("-")[0] || "Participante";
+                    setMessages((prev) => [
+                        ...prev,
+                        {
+                            id: parsed.id || `${Date.now()}-${Math.random()}`,
+                            sender: senderName,
+                            text: parsed.text,
+                            timestamp: parsed.timestamp || new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+                            isLocal: false
+                        }
+                    ]);
+                    setUnreadCount((c) => c + 1);
+                } else if (parsed.type === "LASER") {
+                    setLaserStrokes((prev) => [
+                        ...prev,
+                        {
+                            id: parsed.id,
+                            trackSid: parsed.trackSid,
+                            color: parsed.color || "#38bdf8",
+                            points: parsed.points,
+                            createdAt: Date.now()
+                        }
+                    ]);
+                }
+            } catch {
+                // Ignora pacotes inválidos
+            }
+        }
+
+        room.on(RoomEvent.DataReceived, handleDataReceived);
+        return () => {
+            room.off(RoomEvent.DataReceived, handleDataReceived);
+        };
+    }, [room]);
+
+    // Apaga automaticamente os traços da Caneta Laser após 3 segundos
+    useEffect(() => {
+        if (laserStrokes.length === 0) return;
+        const timer = window.setInterval(() => {
+            const cutoff = Date.now() - 3000;
+            setLaserStrokes((prev) => prev.filter((s) => s.createdAt > cutoff));
+        }, 400);
+        return () => window.clearInterval(timer);
+    }, [laserStrokes.length]);
+
+    async function handleSendMessage(text: string) {
+        const id = `${Date.now()}-${Math.random()}`;
+        const timestamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+        setMessages((prev) => [
+            ...prev,
+            {
+                id,
+                sender: localParticipant.name || "Você",
+                text,
+                timestamp,
+                isLocal: true
+            }
+        ]);
+
+        const encoder = new TextEncoder();
+        const data = encoder.encode(JSON.stringify({ type: "CHAT", id, text, timestamp }));
+        await localParticipant.publishData(data, { reliable: true });
+    }
+
+    async function handlePublishLaserStroke(trackSid: string, points: { x: number; y: number }[]) {
+        const id = `${Date.now()}-${Math.random()}`;
+        setLaserStrokes((prev) => [
+            ...prev,
+            { id, trackSid, color: "#f43f5e", points, createdAt: Date.now() }
+        ]);
+
+        const encoder = new TextEncoder();
+        const data = encoder.encode(
+            JSON.stringify({ type: "LASER", id, trackSid, color: "#38bdf8", points })
+        );
+        await localParticipant.publishData(data, { reliable: false });
+    }
 
     function getPresetResolution(presetName: string): VideoPreset {
         switch (presetName) {
@@ -1215,9 +1786,21 @@ function RoomContent({ roomId, isHost, isSuper }: { roomId: string; isHost: bool
                 canShare={canShare}
                 isSharing={isSharing}
                 onToggleShare={handleToggleShare}
-                onToggleParticipants={() => setShowParticipants(!showParticipants)}
+                onToggleParticipants={() => {
+                    setShowParticipants((prev) => !prev);
+                    setShowChat(false);
+                }}
                 participantCount={participants.length}
                 showParticipants={showParticipants}
+                onToggleChat={() => {
+                    setShowChat((prev) => {
+                        if (!prev) setUnreadCount(0);
+                        return !prev;
+                    });
+                    setShowParticipants(false);
+                }}
+                unreadCount={unreadCount}
+                showChat={showChat}
                 onOpenDonate={() => setShowDonateModal(true)}
             />
             <section className="room-main">
@@ -1243,16 +1826,26 @@ function RoomContent({ roomId, isHost, isSuper }: { roomId: string; isHost: bool
                             onStart={handleToggleShare}
                             selectedPreset={selectedPreset}
                             onPresetChange={handlePresetChange}
+                            laserStrokes={laserStrokes}
+                            onPublishLaserStroke={handlePublishLaserStroke}
                         />
                     </div>
 
                     {showParticipants && (
                         <ParticipantsPanel onClose={() => setShowParticipants(false)} isHost={isHost} isSuper={isSuper} />
                     )}
+
+                    {showChat && (
+                        <ChatPanel
+                            messages={messages}
+                            onSendMessage={handleSendMessage}
+                            onClose={() => setShowChat(false)}
+                        />
+                    )}
                 </div>
 
                 <p className="security-note">
-                    <Icon name="shield" size={15} /> A transmissão é protegida e visível apenas para quem tem o código.
+                    <Icon name="shield" size={15} /> Role o mouse sobre a tela para dar zoom (até 400%) ou use a Caneta Laser para apontar ao vivo.
                 </p>
             </section>
 
@@ -1335,7 +1928,6 @@ function Room() {
             className="room-page"
         >
             <RoomContent roomId={roomId} isHost={isHost} isSuper={mode === "SUPER"} />
-            <RoomAudioRenderer />
         </LiveKitRoom>
     );
 }
