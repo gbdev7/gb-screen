@@ -18,10 +18,8 @@ import java.util.concurrent.ConcurrentHashMap;
 )
 public class RoomController {
 
-    private record RoomSession(String hostSecret, String mode) {}
-
     private final LiveKitTokenService tokenService;
-    private final ConcurrentHashMap<String, RoomSession> activeRooms = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, String> endedRooms = new ConcurrentHashMap<>();
 
     public RoomController(LiveKitTokenService tokenService) {
         this.tokenService = tokenService;
@@ -29,37 +27,48 @@ public class RoomController {
 
     @PostMapping
     public ResponseEntity<TokenResponse> createRoom(@RequestBody RoomCreateRequest request) {
-        String roomId = UUID.randomUUID().toString().substring(0, 8);
-        String hostSecret = UUID.randomUUID().toString();
+        if (request.hostName() == null || request.hostName().isBlank()) {
+            return ResponseEntity.badRequest().build();
+        }
+
         String mode = request.resolvedMode();
+        String prefix = "SUPER".equals(mode) ? "s-" : "p-";
+        String roomId = prefix + UUID.randomUUID().toString().substring(0, 8);
+        String hostSecret = UUID.randomUUID().toString();
 
-        activeRooms.put(roomId, new RoomSession(hostSecret, mode));
-
-        String token = tokenService.createToken(roomId, request.hostName(), true);
+        String token = tokenService.createToken(roomId, request.hostName().trim(), true);
         return ResponseEntity.ok(new TokenResponse(roomId, token, hostSecret, mode));
     }
 
     @GetMapping("/{id}/join")
     public ResponseEntity<TokenResponse> joinRoom(@PathVariable String id, @RequestParam String guestName) {
-        RoomSession session = activeRooms.get(id);
-        if (session == null) {
+        if (guestName == null || guestName.isBlank()) {
+            return ResponseEntity.badRequest().build();
+        }
+
+        // Bloqueia se a sala foi encerrada pelo anfitrião ou se o prefixo não for válido
+        if (endedRooms.containsKey(id) || (!id.startsWith("s-") && !id.startsWith("p-"))) {
             return ResponseEntity.notFound().build();
         }
 
-        // Na Super Sala, convidados também ganham permissão de publicar tela (canPublish = true)
-        boolean canPublish = "SUPER".equals(session.mode());
-        String token = tokenService.createToken(id, guestName, canPublish);
+        boolean isSuper = id.startsWith("s-");
+        String mode = isSuper ? "SUPER" : "PRIVATE";
+        String token = tokenService.createToken(id, guestName.trim(), isSuper);
 
-        return ResponseEntity.ok(new TokenResponse(id, token, null, session.mode()));
+        return ResponseEntity.ok(new TokenResponse(id, token, null, mode));
     }
 
     @PostMapping("/{id}/end")
     public ResponseEntity<Void> endRoom(@PathVariable String id, @RequestHeader("X-Host-Secret") String secret) {
-        RoomSession session = activeRooms.get(id);
-        if (session == null || !session.hostSecret().equals(secret)) {
+        if (secret == null || secret.isBlank()) {
             return ResponseEntity.status(403).build();
         }
-        activeRooms.remove(id);
+        endedRooms.put(id, "ENDED");
         return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/ping")
+    public ResponseEntity<Void> ping() {
+        return ResponseEntity.ok().build();
     }
 }

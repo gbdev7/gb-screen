@@ -13,8 +13,7 @@ import { Track, VideoPreset, VideoPresets } from "livekit-client";
 import { TextShimmer } from "./components/ui/be-ui-text-animation";
 import { GlowBorderButton } from "./components/ui/glow-border-button";
 import { ShaderAnimation } from "./components/ui/neno-shader";
-
-const PIX_QR_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgAAADICAYAAACtWK6eAAAACXBIWXMAAAsTAAALEwEAmpwYAAAFm0lEQVR4nO3dQY4bMQwEwXD+/6ebF/gCwd5IVlU1SncPgkWyWRb1eDx+f/58/n/589vff/75/fl8v38+f/778+evP3/++vPnnz9//vnzz59//vzz558//xz/P/297z+ff/788+efP//8+efPP3/++fPPn3/+/HP8//T3vv98/vnzz59//vzz558//xz/P/297z+ff/788+efP//8+efPP3/++fP/4b+A8P/h/4Pw/++/n3/+/HP8//T3vv98/vnzz59//vzz558//xz/P/297z+ff/788+efP//8+efP8f/T3vv+8/nnzz9//vnzz59//vzz558//xz/P/297z+ff/788+efP//8+ef4/+nvff/5/PPnnz///Pnzz59//vzz558//xz/P/297z+ff/788+efP//8+efPP3/++fP/4b+A8P/h/4Pw/++/n3/+/HP8//T3vv98/vnzz59//vzz558//xz/P/297z+ff/788+efP//8+efPP3/++fP5/gH0YhWlK4fU3AAAAABJRU5ErkJggg==";
+import pixQrImg from "./assets/pix.png";
 
 const LIVEKIT_URL = import.meta.env.VITE_LIVEKIT_URL || "wss://gb-screen-2ey4imqq.livekit.cloud";
 
@@ -175,8 +174,6 @@ function Brand({ role, isSuper }: { role?: "Anfitrião" | "Espectador" | "Partic
 }
 
 function DonateModal({ onClose }: { onClose: () => void }) {
-    const [imgSrc, setImgSrc] = useState("/pix.png");
-
     return (
         <div style={{
             position: "fixed",
@@ -234,19 +231,22 @@ function DonateModal({ onClose }: { onClose: () => void }) {
 
                 <div style={{
                     background: "#ffffff",
-                    padding: "12px",
+                    padding: "14px",
                     borderRadius: "14px",
                     display: "inline-block",
                     boxShadow: "0 8px 25px rgba(0,0,0,0.3)",
-                    marginBottom: "16px",
-                    minWidth: "180px",
-                    minHeight: "180px"
+                    marginBottom: "16px"
                 }}>
                     <img
-                        src={imgSrc}
+                        src={pixQrImg}
                         alt="QR Code PIX"
-                        onError={() => setImgSrc(PIX_QR_BASE64)}
-                        style={{ width: "180px", height: "180px", display: "block", objectFit: "contain" }}
+                        style={{
+                            width: "180px",
+                            height: "180px",
+                            display: "block",
+                            objectFit: "contain",
+                            imageRendering: "pixelated"
+                        }}
                     />
                 </div>
 
@@ -432,7 +432,6 @@ function Landing() {
                         />
                         {nameError && <span className="join-error" style={{ color: "#ef4444" }}>{nameError}</span>}
 
-                        {/* Seletor de Modo de Sala */}
                         <div style={{ marginTop: "14px" }}>
                             <label style={{ display: "block", marginBottom: "6px" }}>Modo da Sala</label>
                             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
@@ -545,7 +544,7 @@ function Landing() {
                                     setRoomCode(event.target.value);
                                     setCodeError("");
                                 }}
-                                placeholder="Ex.: e9185203"
+                                placeholder="Ex.: s-e9185203"
                                 value={roomCode}
                                 disabled={loading}
                             />
@@ -818,7 +817,6 @@ function StreamTile({
                 style={{ width: "100%", height: "100%", objectFit: "contain" }}
             />
 
-            {/* Badge com o nome de quem está transmitindo */}
             <div style={{
                 position: "absolute",
                 bottom: "10px",
@@ -846,7 +844,6 @@ function StreamTile({
                 {publisherName} {isLocal ? "(Sua tela)" : ""}
             </div>
 
-            {/* Controles individuais da tela (Focar / Tela cheia) */}
             {!isThumbnail && (
                 <div style={{
                     position: "absolute",
@@ -925,7 +922,6 @@ function StreamViewer({
         });
     }, [volume, isMuted, tracks]);
 
-    // Limpa o foco caso a pessoa em destaque encerre a transmissão
     useEffect(() => {
         if (focusedIdentity && !tracks.some((t) => t.participant.identity === focusedIdentity)) {
             setFocusedIdentity(null);
@@ -972,7 +968,6 @@ function StreamViewer({
                 <i /> {tracks.length === 1 ? "1 Transmissão ao vivo" : `${tracks.length} Transmissões simultâneas`}
             </div>
 
-            {/* Área Principal de Vídeo: Modo Foco ou Modo Grade */}
             {focusedTrack ? (
                 <div style={{
                     display: "flex",
@@ -1037,7 +1032,6 @@ function StreamViewer({
                 </div>
             )}
 
-            {/* Barra Inferior de Áudio e Qualidade de Envio */}
             <div className="viewer-controls" style={{ display: "flex", gap: "12px", alignItems: "center", zIndex: 10 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                     <button
@@ -1103,6 +1097,15 @@ function RoomContent({ roomId, isHost, isSuper }: { roomId: string; isHost: bool
     const canShare = isHost || isSuper;
     const isSharing = screenShareTracks.some(t => t.participant.identity === localParticipant.identity);
 
+    // Mantém o backend do Render acordado enquanto a sala estiver em uso
+    useEffect(() => {
+        const keepAlive = window.setInterval(() => {
+            fetch(`${API_BASE_URL}/ping`).catch(() => {});
+        }, 10 * 60 * 1000);
+
+        return () => window.clearInterval(keepAlive);
+    }, []);
+
     function getPresetResolution(presetName: string): VideoPreset {
         switch (presetName) {
             case "720p":
@@ -1112,6 +1115,30 @@ function RoomContent({ roomId, isHost, isSuper }: { roomId: string; isHost: bool
             case "1080p":
             default:
                 return VideoPresets.h1080;
+        }
+    }
+
+    async function startScreenShare(presetName: string) {
+        const resolution = getPresetResolution(presetName);
+        try {
+            await localParticipant.setScreenShareEnabled(true, {
+                audio: {
+                    echoCancellation: true,
+                    noiseSuppression: true,
+                    autoGainControl: false
+                },
+                resolution,
+                windowAudio: "window"
+            });
+        } catch {
+            try {
+                await localParticipant.setScreenShareEnabled(true, {
+                    audio: false,
+                    resolution
+                });
+            } catch (e) {
+                console.error("Permissão negada ou falha ao capturar tela:", e);
+            }
         }
     }
 
@@ -1125,21 +1152,7 @@ function RoomContent({ roomId, isHost, isSuper }: { roomId: string; isHost: bool
                 console.error("Erro ao interromper compartilhamento:", e);
             }
         } else {
-            try {
-                await localParticipant.setScreenShareEnabled(true, {
-                    audio: true,
-                    resolution: getPresetResolution(selectedPreset)
-                });
-            } catch {
-                try {
-                    await localParticipant.setScreenShareEnabled(true, {
-                        audio: false,
-                        resolution: getPresetResolution(selectedPreset)
-                    });
-                } catch (e) {
-                    console.error("Permissão negada ou falha ao capturar tela:", e);
-                }
-            }
+            await startScreenShare(selectedPreset);
         }
     }
 
@@ -1148,10 +1161,7 @@ function RoomContent({ roomId, isHost, isSuper }: { roomId: string; isHost: bool
         if (isSharing) {
             try {
                 await localParticipant.setScreenShareEnabled(false);
-                await localParticipant.setScreenShareEnabled(true, {
-                    audio: true,
-                    resolution: getPresetResolution(newPreset)
-                });
+                await startScreenShare(newPreset);
             } catch (e) {
                 console.error("Erro ao alterar qualidade durante a transmissão:", e);
             }
@@ -1217,7 +1227,7 @@ function Room() {
     const roomId = window.location.pathname.split("/")[2] || "";
     const [token, setToken] = useState<string | null>(null);
     const [mode, setMode] = useState<RoomMode>(() =>
-        sessionStorage.getItem(`lk_mode_${roomId}`) === "SUPER" ? "SUPER" : "PRIVATE"
+        sessionStorage.getItem(`lk_mode_${roomId}`) === "SUPER" || roomId.startsWith("s-") ? "SUPER" : "PRIVATE"
     );
     const [error, setError] = useState("");
 
