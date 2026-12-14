@@ -1,4 +1,4 @@
-import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
+import { FormEvent, ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import {
     LiveKitRoom,
     VideoTrack,
@@ -9,7 +9,7 @@ import {
     useRoomContext,
     TrackReference
 } from "@livekit/components-react";
-import { RoomEvent, Track, VideoPreset, VideoPresets } from "livekit-client";
+import { RemoteParticipant, RoomEvent, Track, VideoPreset, VideoPresets } from "livekit-client";
 
 import { TextShimmer } from "./components/ui/be-ui-text-animation";
 import { GlowBorderButton } from "./components/ui/glow-border-button";
@@ -22,7 +22,14 @@ const API_BASE_URL = RAW_API_URL.endsWith("/api/rooms")
     ? RAW_API_URL
     : `${RAW_API_URL.replace(/\/$/, "")}/api/rooms`;
 
-const PIX_QR_ROWS = [
+// Cole aqui o seu código PIX Copia e Cola (EMV) ou sua chave PIX oficial
+const PIX_COPY_PASTE_CODE = "f54475eb-dcdc-48a2-a847-dd6088a4b662";
+
+const MAX_NAME_LENGTH = 30;
+const MAX_CHAT_LENGTH = 500;
+const MAX_LASER_POINTS = 120;
+
+const FALLBACK_QR_ROWS = [
     "11111110110010100101101111111",
     "10000010001011010110001000001",
     "10111010110110101111101011101",
@@ -74,12 +81,15 @@ interface LaserStroke {
 
 type IconName =
     | "arrow"
+    | "bell"
+    | "bellOff"
     | "check"
     | "copy"
     | "expand"
     | "github"
     | "heart"
     | "link"
+    | "lock"
     | "message"
     | "monitor"
     | "pen"
@@ -89,6 +99,8 @@ type IconName =
     | "settings"
     | "shield"
     | "spark"
+    | "unlock"
+    | "userX"
     | "users"
     | "volumeHigh"
     | "volumeMute"
@@ -96,15 +108,71 @@ type IconName =
     | "zoomIn"
     | "zoomOut";
 
+function playUiTone(type: "join" | "leave" | "message") {
+    try {
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+
+        const now = ctx.currentTime;
+        gain.gain.setValueAtTime(0.001, now);
+
+        if (type === "join") {
+            osc.type = "sine";
+            osc.frequency.setValueAtTime(523.25, now); // Dó5
+            osc.frequency.exponentialRampToValueAtTime(659.25, now + 0.12); // Mi5
+            gain.gain.exponentialRampToValueAtTime(0.06, now + 0.03);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+            osc.start(now);
+            osc.stop(now + 0.25);
+        } else if (type === "leave") {
+            osc.type = "sine";
+            osc.frequency.setValueAtTime(440, now); // Lá4
+            osc.frequency.exponentialRampToValueAtTime(329.63, now + 0.14); // Mi4
+            gain.gain.exponentialRampToValueAtTime(0.05, now + 0.03);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+            osc.start(now);
+            osc.stop(now + 0.23);
+        } else {
+            osc.type = "triangle";
+            osc.frequency.setValueAtTime(783.99, now); // Sol5
+            gain.gain.exponentialRampToValueAtTime(0.05, now + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+            osc.start(now);
+            osc.stop(now + 0.16);
+        }
+
+        window.setTimeout(() => ctx.close().catch(() => {}), 400);
+    } catch {
+        // Ignora bloqueios de autoplay do navegador
+    }
+}
+
+function sanitizeRoomSession(roomId: string) {
+    sessionStorage.removeItem(`lk_token_${roomId}`);
+    sessionStorage.removeItem(`lk_secret_${roomId}`);
+    sessionStorage.removeItem(`lk_ishost_${roomId}`);
+    sessionStorage.removeItem(`lk_mode_${roomId}`);
+    sessionStorage.removeItem(`lk_autocopied_${roomId}`);
+}
+
 function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
     const paths: Record<IconName, ReactNode> = {
         arrow: <><path d="M5 12h14" /><path d="m13 6 6 6-6 6" /></>,
+        bell: <><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></>,
+        bellOff: <><path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5" /><path d="M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /><line x1="2" y1="2" x2="22" y2="22" /></>,
         check: <path d="m5 12 4 4L19 6" />,
         copy: <><rect width="13" height="13" x="9" y="9" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></>,
         expand: <><path d="M8 3H5a2 2 0 0 0-2 2v3" /><path d="M16 3h3a2 2 0 0 1 2 2v3" /><path d="M8 21H5a2 2 0 0 1-2-2v-3" /><path d="M16 21h3a2 2 0 0 0 2-2v-3" /></>,
         github: <path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3.3-.4 6.8-1.6 6.8-7A5.4 5.4 0 0 0 19.4 4 5 5 0 0 0 19.3.5S18.2.1 15 1.8a13.4 13.4 0 0 0-7 0C4.8.1 3.7.5 3.7.5A5 5 0 0 0 3.6 4a5.4 5.4 0 0 0-1.4 3.7c0 5.3 3.5 6.5 6.8 6.9a4.8 4.8 0 0 0-1 3.4v4" />,
         heart: <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />,
         link: <><path d="M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1.1 1.1" /><path d="M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1.1-1.1" /></>,
+        lock: <><rect width="18" height="11" x="3" y="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></>,
         message: <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />,
         monitor: <><rect width="20" height="14" x="2" y="3" rx="2" /><path d="M8 21h8M12 17v4" /></>,
         pen: <><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /><path d="m15 5 4 4" /></>,
@@ -114,6 +182,8 @@ function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
         settings: <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1Z" /></>,
         shield: <><path d="M20 13c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V5l8-3 8 3Z" /><path d="m9 12 2 2 4-4" /></>,
         spark: <path d="m13 2-2 7H4l6 4-2 9 9-11h-7l3-9Z" />,
+        unlock: <><rect width="18" height="11" x="3" y="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 9.9-1" /></>,
+        userX: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><line x1="17" y1="8" x2="22" y2="13" /><line x1="22" y1="8" x2="17" y2="13" /></>,
         users: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></>,
         volumeHigh: <><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><path d="M15.54 8.46a5 5 0 0 1 0 7.07" /><path d="M19.07 4.93a10 10 0 0 1 0 14.14" /></>,
         volumeMute: <><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><line x1="23" y1="9" x2="17" y2="15" /><line x1="17" y1="9" x2="23" y2="15" /></>,
@@ -129,24 +199,79 @@ function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
     );
 }
 
-function PixQrSvg({ size = 180 }: { size?: number }) {
+function PixSupportBox({ qrSize = 160 }: { qrSize?: number }) {
+    const [copiedPix, setCopiedPix] = useState(false);
+    const [imgFailed, setImgFailed] = useState(false);
+
+    const hasRealPix = PIX_COPY_PASTE_CODE && PIX_COPY_PASTE_CODE !== "SUA_CHAVE_OU_CODIGO_PIX_AQUI";
+    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=${qrSize * 2}x${qrSize * 2}&margin=0&data=${encodeURIComponent(PIX_COPY_PASTE_CODE)}`;
+
+    async function handleCopyPix() {
+        await navigator.clipboard?.writeText(PIX_COPY_PASTE_CODE);
+        setCopiedPix(true);
+        window.setTimeout(() => setCopiedPix(false), 2400);
+    }
+
     return (
-        <svg
-            width={size}
-            height={size}
-            viewBox="0 0 29 29"
-            shapeRendering="crispEdges"
-            style={{ display: "block" }}
-        >
-            <rect width="29" height="29" fill="#ffffff" />
-            {PIX_QR_ROWS.map((row, y) =>
-                row.split("").map((cell, x) =>
-                    cell === "1" ? (
-                        <rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" fill="#000000" />
-                    ) : null
-                )
-            )}
-        </svg>
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "12px" }}>
+            <div style={{
+                background: "#ffffff",
+                padding: "12px",
+                borderRadius: "14px",
+                display: "inline-block",
+                boxShadow: "0 8px 24px rgba(0,0,0,0.35)"
+            }}>
+                {hasRealPix && !imgFailed ? (
+                    <img
+                        src={qrUrl}
+                        alt="QR Code PIX"
+                        width={qrSize}
+                        height={qrSize}
+                        onError={() => setImgFailed(true)}
+                        style={{ display: "block" }}
+                    />
+                ) : (
+                    <svg
+                        width={qrSize}
+                        height={qrSize}
+                        viewBox="0 0 29 29"
+                        shapeRendering="crispEdges"
+                        style={{ display: "block" }}
+                    >
+                        <rect width="29" height="29" fill="#ffffff" />
+                        {FALLBACK_QR_ROWS.map((row, y) =>
+                            row.split("").map((cell, x) =>
+                                cell === "1" ? (
+                                    <rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" fill="#000000" />
+                                ) : null
+                            )
+                        )}
+                    </svg>
+                )}
+            </div>
+
+            <button
+                type="button"
+                onClick={handleCopyPix}
+                style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "7px",
+                    padding: "8px 14px",
+                    borderRadius: "10px",
+                    fontSize: "12.5px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    border: copiedPix ? "1px solid rgba(34, 197, 94, 0.45)" : "1px solid rgba(255, 255, 255, 0.16)",
+                    background: copiedPix ? "rgba(34, 197, 94, 0.15)" : "rgba(255, 255, 255, 0.06)",
+                    color: copiedPix ? "#4ade80" : "#f8fafc",
+                    transition: "all 0.2s"
+                }}
+            >
+                <Icon name={copiedPix ? "check" : "copy"} size={15} />
+                {copiedPix ? "Código PIX Copiado!" : "Copiar Código PIX"}
+            </button>
+        </div>
     );
 }
 
@@ -183,16 +308,19 @@ function Button({
 function TextInput({
                        value,
                        onChange,
-                       placeholder = "Seu Nome ou Apelido"
+                       placeholder = "Seu Nome ou Apelido",
+                       maxLength = MAX_NAME_LENGTH
                    }: {
     value: string;
     onChange: (value: string) => void;
     placeholder?: string;
+    maxLength?: number;
 }) {
     return (
         <input
             aria-label="Seu nome ou apelido"
-            autoComplete="name"
+            autoComplete="off"
+            maxLength={maxLength}
             className="text-input"
             onChange={(event) => onChange(event.target.value)}
             placeholder={placeholder}
@@ -310,19 +438,12 @@ function DonateModal({ onClose }: { onClose: () => void }) {
                     Se a plataforma te ajudou, faça uma contribuição PIX de qualquer valor para manter os servidores ativos!
                 </p>
 
-                <div style={{
-                    background: "#ffffff",
-                    padding: "16px",
-                    borderRadius: "14px",
-                    display: "inline-block",
-                    boxShadow: "0 8px 25px rgba(0,0,0,0.3)",
-                    marginBottom: "16px"
-                }}>
-                    <PixQrSvg size={180} />
+                <div style={{ marginBottom: "14px" }}>
+                    <PixSupportBox qrSize={172} />
                 </div>
 
                 <p style={{ fontSize: "11px", color: "#64748b", margin: 0 }}>
-                    Escaneie o QR Code acima pelo app do seu banco. Obrigado pelo apoio!
+                    Escaneie o QR Code ou use o botão Copia e Cola acima. Obrigado pelo apoio!
                 </p>
             </div>
         </div>
@@ -367,7 +488,8 @@ function Landing() {
         event.preventDefault();
         setNameError("");
 
-        if (!name.trim()) {
+        const cleanName = name.trim().slice(0, MAX_NAME_LENGTH);
+        if (!cleanName) {
             setNameError("Por favor, digite seu nome antes de criar a sala.");
             return;
         }
@@ -378,9 +500,13 @@ function Landing() {
             const res = await fetch(API_BASE_URL, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ hostName: name.trim(), mode: roomMode }),
+                body: JSON.stringify({ hostName: cleanName, mode: roomMode }),
             });
 
+            if (res.status === 429) {
+                alert("Muitas salas criadas em pouco tempo. Aguarde um minuto e tente novamente.");
+                return;
+            }
             if (!res.ok) throw new Error("Falha ao criar sala no servidor.");
 
             const data = await res.json();
@@ -406,7 +532,8 @@ function Landing() {
         setNameError("");
         setCodeError("");
 
-        if (!name.trim()) {
+        const cleanName = name.trim().slice(0, MAX_NAME_LENGTH);
+        if (!cleanName) {
             setNameError("Por favor, digite seu nome antes de entrar em uma sala.");
             return;
         }
@@ -425,7 +552,13 @@ function Landing() {
         setLoading(true);
 
         try {
-            const res = await fetch(`${API_BASE_URL}/${normalizedCode}/join?guestName=${encodeURIComponent(name.trim())}`);
+            const res = await fetch(`${API_BASE_URL}/${normalizedCode}/join?guestName=${encodeURIComponent(cleanName)}`);
+
+            if (res.status === 423) {
+                setCodeError("Esta sala foi trancada pelo anfitrião e não aceita novos participantes.");
+                setLoading(false);
+                return;
+            }
 
             if (!res.ok) {
                 setCodeError("Sala não encontrada ou encerrada.");
@@ -673,6 +806,11 @@ function RoomHeader({
                         roomId,
                         isHost,
                         isSuper,
+                        isLocked,
+                        togglingLock,
+                        onToggleLock,
+                        soundEnabled,
+                        onToggleSound,
                         canShare,
                         isSharing,
                         onToggleShare,
@@ -687,6 +825,11 @@ function RoomHeader({
     roomId: string;
     isHost: boolean;
     isSuper: boolean;
+    isLocked: boolean;
+    togglingLock: boolean;
+    onToggleLock: () => void;
+    soundEnabled: boolean;
+    onToggleSound: () => void;
     canShare: boolean;
     isSharing: boolean;
     onToggleShare: () => void;
@@ -733,14 +876,12 @@ function RoomHeader({
         } catch (e) {
             console.error(e);
         }
-        sessionStorage.clear();
+        sanitizeRoomSession(roomId);
         navigate("/");
     }
 
     function leaveRoom() {
-        sessionStorage.removeItem(`lk_token_${roomId}`);
-        sessionStorage.removeItem(`lk_ishost_${roomId}`);
-        sessionStorage.removeItem(`lk_mode_${roomId}`);
+        sanitizeRoomSession(roomId);
         navigate("/");
     }
 
@@ -776,6 +917,30 @@ function RoomHeader({
             </div>
 
             <div className="header-actions">
+                {isHost && (
+                    <Button
+                        kind="ghost"
+                        onClick={onToggleLock}
+                        disabled={togglingLock}
+                        style={{
+                            borderColor: isLocked ? "rgba(245, 158, 11, 0.5)" : undefined,
+                            color: isLocked ? "#fbbf24" : undefined,
+                            background: isLocked ? "rgba(245, 158, 11, 0.12)" : undefined
+                        }}
+                    >
+                        <Icon name={isLocked ? "lock" : "unlock"} size={17} />
+                        {isLocked ? "Sala Trancada" : "Trancar Sala"}
+                    </Button>
+                )}
+
+                <Button
+                    kind="ghost"
+                    onClick={onToggleSound}
+                    style={{ padding: "8px 10px" }}
+                >
+                    <Icon name={soundEnabled ? "bell" : "bellOff"} size={17} />
+                </Button>
+
                 <Button kind="ghost" onClick={onOpenDonate} style={{ color: "#ef4444", borderColor: "rgba(239, 68, 68, 0.3)" }}>
                     <Icon name="heart" size={17} /> Apoiar
                 </Button>
@@ -831,11 +996,15 @@ function RoomHeader({
 function ParticipantsPanel({
                                onClose,
                                isHost: currentUserIsHost,
-                               isSuper
+                               isSuper,
+                               onKickParticipant,
+                               kickingIdentity
                            }: {
     onClose: () => void;
     isHost: boolean;
     isSuper: boolean;
+    onKickParticipant: (identity: string, displayName: string) => void;
+    kickingIdentity: string | null;
 }) {
     const participants = useParticipants();
     const screenTracks = useTracks([{ source: Track.Source.ScreenShare, withPlaceholder: false }]);
@@ -843,7 +1012,7 @@ function ParticipantsPanel({
 
     return (
         <aside style={{
-            width: "280px",
+            width: "295px",
             background: "#0d1420",
             border: "1px solid #253247",
             borderRadius: "18px",
@@ -864,24 +1033,27 @@ function ParticipantsPanel({
 
             <div style={{ display: "flex", flexDirection: "column", gap: "8px", maxHeight: "400px", overflowY: "auto" }}>
                 {participants.map((p) => {
+                    const displayName = (p.name || p.identity.split("-")[0]).slice(0, MAX_NAME_LENGTH);
                     const isParticipantHost = p.isLocal
                         ? currentUserIsHost
                         : (!isSuper && p.permissions?.canPublish === true);
                     const isParticipantSharing = sharingIdentities.has(p.identity);
+                    const canKick = currentUserIsHost && !p.isLocal;
 
                     return (
                         <div key={p.sid} style={{
                             display: "flex",
                             alignItems: "center",
                             justifyContent: "space-between",
+                            gap: "8px",
                             padding: "8px 12px",
                             background: "rgba(255,255,255,0.04)",
                             borderRadius: "8px",
                             border: "1px solid rgba(255,255,255,0.06)"
                         }}>
-                            <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
-                                <span style={{ fontSize: "13px", fontWeight: 500, color: "#f8fafc" }}>
-                                    {p.name || p.identity.split("-")[0]} {p.isLocal ? "(Você)" : ""}
+                            <div style={{ display: "flex", flexDirection: "column", gap: "2px", minWidth: 0 }}>
+                                <span style={{ fontSize: "13px", fontWeight: 500, color: "#f8fafc", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                    {displayName} {p.isLocal ? "(Você)" : ""}
                                 </span>
                                 {isParticipantSharing && (
                                     <span style={{ fontSize: "10px", color: "#34d399", fontWeight: 600 }}>
@@ -890,17 +1062,40 @@ function ParticipantsPanel({
                                 )}
                             </div>
 
-                            <span style={{
-                                fontSize: "10px",
-                                background: isParticipantHost ? "rgba(59, 130, 246, 0.2)" : "rgba(148, 163, 184, 0.12)",
-                                color: isParticipantHost ? "#60a5fa" : "#94a3b8",
-                                border: isParticipantHost ? "1px solid rgba(59, 130, 246, 0.3)" : "1px solid rgba(148, 163, 184, 0.2)",
-                                padding: "2px 8px",
-                                borderRadius: "4px",
-                                fontWeight: 600
-                            }}>
-                                {isParticipantHost ? "Anfitrião" : isSuper ? "Membro" : "Convidado"}
-                            </span>
+                            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+                                <span style={{
+                                    fontSize: "10px",
+                                    background: isParticipantHost ? "rgba(59, 130, 246, 0.2)" : "rgba(148, 163, 184, 0.12)",
+                                    color: isParticipantHost ? "#60a5fa" : "#94a3b8",
+                                    border: isParticipantHost ? "1px solid rgba(59, 130, 246, 0.3)" : "1px solid rgba(148, 163, 184, 0.2)",
+                                    padding: "2px 8px",
+                                    borderRadius: "4px",
+                                    fontWeight: 600
+                                }}>
+                                    {isParticipantHost ? "Anfitrião" : isSuper ? "Membro" : "Convidado"}
+                                </span>
+
+                                {canKick && (
+                                    <button
+                                        type="button"
+                                        disabled={kickingIdentity === p.identity}
+                                        onClick={() => onKickParticipant(p.identity, displayName)}
+                                        title={`Expulsar ${displayName} da sala`}
+                                        style={{
+                                            background: "rgba(239, 68, 68, 0.14)",
+                                            border: "1px solid rgba(239, 68, 68, 0.35)",
+                                            color: "#f87171",
+                                            borderRadius: "6px",
+                                            padding: "4px 6px",
+                                            cursor: kickingIdentity === p.identity ? "wait" : "pointer",
+                                            display: "flex",
+                                            alignItems: "center"
+                                        }}
+                                    >
+                                        <Icon name="userX" size={14} />
+                                    </button>
+                                )}
+                            </div>
                         </div>
                     );
                 })}
@@ -927,8 +1122,9 @@ function ChatPanel({
 
     function handleSubmit(e: FormEvent) {
         e.preventDefault();
-        if (!draft.trim()) return;
-        onSendMessage(draft.trim());
+        const clean = draft.trim().slice(0, MAX_CHAT_LENGTH);
+        if (!clean) return;
+        onSendMessage(clean);
         setDraft("");
     }
 
@@ -997,6 +1193,7 @@ function ChatPanel({
             <form onSubmit={handleSubmit} style={{ display: "flex", gap: "6px" }}>
                 <input
                     type="text"
+                    maxLength={MAX_CHAT_LENGTH}
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
                     placeholder="Enviar mensagem ou link..."
@@ -1030,7 +1227,7 @@ function StreamTile({
     laserStrokes: LaserStroke[];
     onPublishLaserStroke: (trackSid: string, points: { x: number; y: number }[]) => void;
 }) {
-    const publisherName = trackRef.participant.name || trackRef.participant.identity.split("-")[0];
+    const publisherName = (trackRef.participant.name || trackRef.participant.identity.split("-")[0]).slice(0, MAX_NAME_LENGTH);
     const isLocal = trackRef.participant.isLocal;
     const trackSid = trackRef.publication.trackSid;
 
@@ -1068,8 +1265,8 @@ function StreamTile({
         const rect = tileRef.current?.getBoundingClientRect();
         if (!rect) return null;
         return {
-            x: Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)),
-            y: Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height))
+            x: Math.min(1, Math.max(0, Number(((e.clientX - rect.left) / rect.width).toFixed(4)))),
+            y: Math.min(1, Math.max(0, Number(((e.clientY - rect.top) / rect.height).toFixed(4))))
         };
     }
 
@@ -1092,7 +1289,9 @@ function StreamTile({
     function handleMouseMove(e: React.MouseEvent<HTMLDivElement>) {
         if (laserMode && isDrawingRef.current) {
             const pt = getNormalizedPoint(e);
-            if (pt) setCurrentPoints((prev) => [...prev, pt]);
+            if (pt) {
+                setCurrentPoints((prev) => (prev.length >= MAX_LASER_POINTS ? prev : [...prev, pt]));
+            }
             return;
         }
 
@@ -1612,6 +1811,28 @@ function RoomContent({ roomId, isHost, isSuper }: { roomId: string; isHost: bool
     const [laserStrokes, setLaserStrokes] = useState<LaserStroke[]>([]);
     const [showDonateModal, setShowDonateModal] = useState<boolean>(false);
 
+    // Segurança & Moderação
+    const [isLocked, setIsLocked] = useState<boolean>(false);
+    const [togglingLock, setTogglingLock] = useState<boolean>(false);
+    const [kickingIdentity, setKickingIdentity] = useState<string | null>(null);
+    const [toastBanner, setToastBanner] = useState<string>("");
+
+    // Alertas Sonoros
+    const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+    const soundEnabledRef = useRef<boolean>(true);
+    soundEnabledRef.current = soundEnabled;
+
+    // Rate limiting local para DataChannel
+    const lastChatSentAtRef = useRef<number>(0);
+    const lastLaserSentAtRef = useRef<number>(0);
+
+    const showToast = useCallback((msg: string) => {
+        setToastBanner(msg);
+        window.setTimeout(() => {
+            setToastBanner((curr) => (curr === msg ? "" : curr));
+        }, 3200);
+    }, []);
+
     const canShare = isHost || isSuper;
     const isSharing = screenShareTracks.some(t => t.participant.identity === localParticipant.identity);
 
@@ -1623,39 +1844,97 @@ function RoomContent({ roomId, isHost, isSuper }: { roomId: string; isHost: bool
         return () => window.clearInterval(keepAlive);
     }, []);
 
+    // Alertas sonoros de entrada/saída de participantes e desconexão por expulsão
+    useEffect(() => {
+        function onParticipantConnected(participant: RemoteParticipant) {
+            const pName = (participant.name || participant.identity.split("-")[0]).slice(0, MAX_NAME_LENGTH);
+            if (soundEnabledRef.current) playUiTone("join");
+            showToast(`${pName} entrou na sala`);
+        }
+
+        function onParticipantDisconnected(participant: RemoteParticipant) {
+            const pName = (participant.name || participant.identity.split("-")[0]).slice(0, MAX_NAME_LENGTH);
+            if (soundEnabledRef.current) playUiTone("leave");
+            showToast(`${pName} saiu da sala`);
+        }
+
+        function onDisconnected() {
+            if (!isHost) {
+                sanitizeRoomSession(roomId);
+                alert("Você foi desconectado ou removido pelo anfitrião.");
+                navigate("/");
+            }
+        }
+
+        room.on(RoomEvent.ParticipantConnected, onParticipantConnected);
+        room.on(RoomEvent.ParticipantDisconnected, onParticipantDisconnected);
+        room.on(RoomEvent.Disconnected, onDisconnected);
+
+        return () => {
+            room.off(RoomEvent.ParticipantConnected, onParticipantConnected);
+            room.off(RoomEvent.ParticipantDisconnected, onParticipantDisconnected);
+            room.off(RoomEvent.Disconnected, onDisconnected);
+        };
+    }, [room, isHost, roomId, showToast]);
+
+    // Escuta mensagens de Chat e traços de Caneta Laser com sanitização estrita
     useEffect(() => {
         const decoder = new TextDecoder();
 
         function handleDataReceived(payload: Uint8Array, participant?: { name?: string; identity: string }) {
+            if (payload.byteLength > 16_384) return; // Descarta payloads anormalmente grandes
             try {
                 const parsed = JSON.parse(decoder.decode(payload));
-                if (parsed.type === "CHAT") {
-                    const senderName = participant?.name || participant?.identity.split("-")[0] || "Participante";
+                if (parsed.type === "CHAT" && typeof parsed.text === "string") {
+                    const cleanText = parsed.text.trim().slice(0, MAX_CHAT_LENGTH);
+                    if (!cleanText) return;
+                    const senderName = (participant?.name || participant?.identity.split("-")[0] || "Participante").slice(0, MAX_NAME_LENGTH);
+
                     setMessages((prev) => [
-                        ...prev,
+                        ...prev.slice(-199),
                         {
-                            id: parsed.id || `${Date.now()}-${Math.random()}`,
+                            id: typeof parsed.id === "string" ? parsed.id.slice(0, 64) : `${Date.now()}-${Math.random()}`,
                             sender: senderName,
-                            text: parsed.text,
-                            timestamp: parsed.timestamp || new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+                            text: cleanText,
+                            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
                             isLocal: false
                         }
                     ]);
                     setUnreadCount((c) => c + 1);
-                } else if (parsed.type === "LASER") {
-                    setLaserStrokes((prev) => [
-                        ...prev,
-                        {
-                            id: parsed.id,
-                            trackSid: parsed.trackSid,
-                            color: parsed.color || "#38bdf8",
-                            points: parsed.points,
-                            createdAt: Date.now()
-                        }
-                    ]);
+                    if (soundEnabledRef.current) playUiTone("message");
+                } else if (
+                    parsed.type === "LASER" &&
+                    typeof parsed.trackSid === "string" &&
+                    Array.isArray(parsed.points)
+                ) {
+                    const safePoints = parsed.points
+                        .slice(0, MAX_LASER_POINTS)
+                        .filter((pt: unknown): pt is { x: number; y: number } =>
+                            typeof pt === "object" &&
+                            pt !== null &&
+                            typeof (pt as { x: unknown }).x === "number" &&
+                            typeof (pt as { y: unknown }).y === "number" &&
+                            (pt as { x: number }).x >= 0 &&
+                            (pt as { x: number }).x <= 1 &&
+                            (pt as { y: number }).y >= 0 &&
+                            (pt as { y: number }).y <= 1
+                        );
+
+                    if (safePoints.length > 1) {
+                        setLaserStrokes((prev) => [
+                            ...prev.slice(-40),
+                            {
+                                id: typeof parsed.id === "string" ? parsed.id.slice(0, 64) : `${Date.now()}-${Math.random()}`,
+                                trackSid: parsed.trackSid.slice(0, 64),
+                                color: "#38bdf8",
+                                points: safePoints,
+                                createdAt: Date.now()
+                            }
+                        ]);
+                    }
                 }
             } catch {
-                // Ignora pacotes inválidos
+                // Ignora pacotes malformados
             }
         }
 
@@ -1674,36 +1953,94 @@ function RoomContent({ roomId, isHost, isSuper }: { roomId: string; isHost: bool
         return () => window.clearInterval(timer);
     }, [laserStrokes.length]);
 
+    async function handleToggleLock() {
+        if (!isHost || togglingLock) return;
+        const secret = sessionStorage.getItem(`lk_secret_${roomId}`) || "";
+        const nextLocked = !isLocked;
+        setTogglingLock(true);
+
+        try {
+            const res = await fetch(`${API_BASE_URL}/${roomId}/lock?locked=${nextLocked}`, {
+                method: "POST",
+                headers: { "X-Host-Secret": secret }
+            });
+            if (res.ok) {
+                setIsLocked(nextLocked);
+                showToast(nextLocked ? "Sala trancada para novos convidados." : "Sala destrancada.");
+            } else {
+                showToast("Não foi possível alterar o bloqueio da sala.");
+            }
+        } catch {
+            showToast("Erro de conexão ao alterar o bloqueio.");
+        } finally {
+            setTogglingLock(false);
+        }
+    }
+
+    async function handleKickParticipant(identity: string, displayName: string) {
+        if (!isHost || kickingIdentity) return;
+        const secret = sessionStorage.getItem(`lk_secret_${roomId}`) || "";
+        setKickingIdentity(identity);
+
+        try {
+            const res = await fetch(`${API_BASE_URL}/${roomId}/kick/${encodeURIComponent(identity)}`, {
+                method: "POST",
+                headers: { "X-Host-Secret": secret }
+            });
+            if (res.ok) {
+                showToast(`${displayName} foi removido da sala.`);
+            } else {
+                showToast(`Não foi possível remover ${displayName}.`);
+            }
+        } catch {
+            showToast("Erro de conexão ao remover participante.");
+        } finally {
+            setKickingIdentity(null);
+        }
+    }
+
     async function handleSendMessage(text: string) {
-        const id = `${Date.now()}-${Math.random()}`;
+        const now = Date.now();
+        if (now - lastChatSentAtRef.current < 600) return; // Rate limit anti-flood
+        lastChatSentAtRef.current = now;
+
+        const cleanText = text.trim().slice(0, MAX_CHAT_LENGTH);
+        if (!cleanText) return;
+
+        const id = `${now}-${Math.random()}`;
         const timestamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
         setMessages((prev) => [
-            ...prev,
+            ...prev.slice(-199),
             {
                 id,
-                sender: localParticipant.name || "Você",
-                text,
+                sender: (localParticipant.name || "Você").slice(0, MAX_NAME_LENGTH),
+                text: cleanText,
                 timestamp,
                 isLocal: true
             }
         ]);
 
         const encoder = new TextEncoder();
-        const data = encoder.encode(JSON.stringify({ type: "CHAT", id, text, timestamp }));
+        const data = encoder.encode(JSON.stringify({ type: "CHAT", id, text: cleanText }));
         await localParticipant.publishData(data, { reliable: true });
     }
 
     async function handlePublishLaserStroke(trackSid: string, points: { x: number; y: number }[]) {
-        const id = `${Date.now()}-${Math.random()}`;
+        const now = Date.now();
+        if (now - lastLaserSentAtRef.current < 250) return; // Rate limit anti-flood
+        lastLaserSentAtRef.current = now;
+
+        const safePoints = points.slice(0, MAX_LASER_POINTS);
+        const id = `${now}-${Math.random()}`;
         setLaserStrokes((prev) => [
-            ...prev,
-            { id, trackSid, color: "#f43f5e", points, createdAt: Date.now() }
+            ...prev.slice(-40),
+            { id, trackSid, color: "#f43f5e", points: safePoints, createdAt: now }
         ]);
 
         const encoder = new TextEncoder();
         const data = encoder.encode(
-            JSON.stringify({ type: "LASER", id, trackSid, color: "#38bdf8", points })
+            JSON.stringify({ type: "LASER", id, trackSid, points: safePoints })
         );
         await localParticipant.publishData(data, { reliable: false });
     }
@@ -1776,6 +2113,11 @@ function RoomContent({ roomId, isHost, isSuper }: { roomId: string; isHost: bool
                 roomId={roomId}
                 isHost={isHost}
                 isSuper={isSuper}
+                isLocked={isLocked}
+                togglingLock={togglingLock}
+                onToggleLock={handleToggleLock}
+                soundEnabled={soundEnabled}
+                onToggleSound={() => setSoundEnabled((prev) => !prev)}
                 canShare={canShare}
                 isSharing={isSharing}
                 onToggleShare={handleToggleShare}
@@ -1796,6 +2138,26 @@ function RoomContent({ roomId, isHost, isSuper }: { roomId: string; isHost: bool
                 showChat={showChat}
                 onOpenDonate={() => setShowDonateModal(true)}
             />
+
+            {toastBanner && (
+                <div style={{
+                    position: "fixed",
+                    bottom: "22px",
+                    right: "22px",
+                    zIndex: 90,
+                    background: "rgba(13, 20, 32, 0.94)",
+                    border: "1px solid rgba(59, 130, 246, 0.45)",
+                    color: "#f8fafc",
+                    padding: "10px 16px",
+                    borderRadius: "12px",
+                    fontSize: "13px",
+                    fontWeight: 500,
+                    boxShadow: "0 12px 30px rgba(0,0,0,0.45)"
+                }}>
+                    {toastBanner}
+                </div>
+            )}
+
             <section className="room-main">
                 <div className="room-meta">
                     <div>
@@ -1825,7 +2187,13 @@ function RoomContent({ roomId, isHost, isSuper }: { roomId: string; isHost: bool
                     </div>
 
                     {showParticipants && (
-                        <ParticipantsPanel onClose={() => setShowParticipants(false)} isHost={isHost} isSuper={isSuper} />
+                        <ParticipantsPanel
+                            onClose={() => setShowParticipants(false)}
+                            isHost={isHost}
+                            isSuper={isSuper}
+                            onKickParticipant={handleKickParticipant}
+                            kickingIdentity={kickingIdentity}
+                        />
                     )}
 
                     {showChat && (
@@ -1866,7 +2234,7 @@ function InviteWelcomeScreen({
         setNameError("");
         setServerError("");
 
-        const trimmedName = guestName.trim();
+        const trimmedName = guestName.trim().slice(0, MAX_NAME_LENGTH);
         if (!trimmedName) {
             setNameError("Digite seu nome ou apelido para entrar na sala.");
             return;
@@ -1876,6 +2244,11 @@ function InviteWelcomeScreen({
 
         try {
             const res = await fetch(`${API_BASE_URL}/${roomId}/join?guestName=${encodeURIComponent(trimmedName)}`);
+            if (res.status === 423) {
+                setServerError("Esta sala foi trancada pelo anfitrião e não está aceitando novos convidados.");
+                setLoading(false);
+                return;
+            }
             if (!res.ok) {
                 setServerError("Esta sala foi encerrada ou o link de convite é inválido.");
                 setLoading(false);
@@ -1957,9 +2330,10 @@ function InviteWelcomeScreen({
                             <input
                                 id="guest-name-input"
                                 autoFocus
-                                autoComplete="name"
+                                autoComplete="off"
+                                maxLength={MAX_NAME_LENGTH}
                                 className="text-input"
-                                placeholder="Ex.: Gabriel..."
+                                placeholder="Ex.: Gabriel, Lucas..."
                                 value={guestName}
                                 onChange={(e) => {
                                     setGuestName(e.target.value);
@@ -2021,19 +2395,7 @@ function InviteWelcomeScreen({
                             O GB Screen é gratuito e livre de paywalls. Contribua via PIX para ajudar a manter os servidores no ar!
                         </p>
 
-                        <div style={{
-                            background: "#ffffff",
-                            padding: "10px",
-                            borderRadius: "12px",
-                            boxShadow: "0 8px 20px rgba(0,0,0,0.35)",
-                            marginBottom: "8px"
-                        }}>
-                            <PixQrSvg size={132} />
-                        </div>
-
-                        <span style={{ fontSize: "11px", color: "#64748b" }}>
-                            Aponte a câmera do app do banco
-                        </span>
+                        <PixSupportBox qrSize={132} />
                     </div>
                 </div>
             </section>

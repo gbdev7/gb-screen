@@ -2,8 +2,9 @@ server:
   port: 8080
 
 livekit:
-  api-key: APIHb8fo3vvBTpb
-  api-secret: Mradjx8ofQouef2MMLbN90se7iNoLLjVv9J7FxCqtXBD
+  url: ${LIVEKIT_URL:wss://gb-screen-2ey4imqq.livekit.cloud}
+  api-key: ${LIVEKIT_API_KEY:APIHb8fo3vvBTpb}
+  api-secret: ${LIVEKIT_API_SECRET:Mradjx8ofQouef2MMLbN90se7iNoLLjVv9J7FxCqtXBD}
 
 spring:
   application:
