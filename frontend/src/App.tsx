@@ -22,6 +22,38 @@ const API_BASE_URL = RAW_API_URL.endsWith("/api/rooms")
     ? RAW_API_URL
     : `${RAW_API_URL.replace(/\/$/, "")}/api/rooms`;
 
+const PIX_QR_ROWS = [
+    "11111110110010100101101111111",
+    "10000010001011010110001000001",
+    "10111010110110101111101011101",
+    "10111010011001001011001011101",
+    "10111010101110110100101011101",
+    "10000010010011010111001000001",
+    "11111110101010101010101111111",
+    "00000000110100110011000000000",
+    "11101111011011001101111011011",
+    "01011000100101110110010101100",
+    "10110111011110010011101110011",
+    "01101001101001101100110011101",
+    "11011110010110110111001101010",
+    "00100101101101001001110110111",
+    "11110110110011110110101001100",
+    "01001001001101001001011110011",
+    "10111110111010110111100101101",
+    "01100001010110011010011010010",
+    "10110110101101100101101111101",
+    "01001101010010011010010000110",
+    "11101011101111010111111011101",
+    "00000000110100101100001001011",
+    "11111110101111010011111010100",
+    "10000010010100110110000011111",
+    "10111010111011001011111100101",
+    "10111010010110110101001011010",
+    "10111010101101001110110100111",
+    "10000010010011110010011011001",
+    "11111110111010011101101100110"
+];
+
 type RoomMode = "PRIVATE" | "SUPER";
 
 interface ChatMessage {
@@ -93,6 +125,27 @@ function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
     return (
         <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
             {paths[name]}
+        </svg>
+    );
+}
+
+function PixQrSvg({ size = 180 }: { size?: number }) {
+    return (
+        <svg
+            width={size}
+            height={size}
+            viewBox="0 0 29 29"
+            shapeRendering="crispEdges"
+            style={{ display: "block" }}
+        >
+            <rect width="29" height="29" fill="#ffffff" />
+            {PIX_QR_ROWS.map((row, y) =>
+                row.split("").map((cell, x) =>
+                    cell === "1" ? (
+                        <rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" fill="#000000" />
+                    ) : null
+                )
+            )}
         </svg>
     );
 }
@@ -202,38 +255,6 @@ function Brand({ role, isSuper }: { role?: "Anfitrião" | "Espectador" | "Partic
 }
 
 function DonateModal({ onClose }: { onClose: () => void }) {
-    const qrRows = [
-        "11111110110010100101101111111",
-        "10000010001011010110001000001",
-        "10111010110110101111101011101",
-        "10111010011001001011001011101",
-        "10111010101110110100101011101",
-        "10000010010011010111001000001",
-        "11111110101010101010101111111",
-        "00000000110100110011000000000",
-        "11101111011011001101111011011",
-        "01011000100101110110010101100",
-        "10110111011110010011101110011",
-        "01101001101001101100110011101",
-        "11011110010110110111001101010",
-        "00100101101101001001110110111",
-        "11110110110011110110101001100",
-        "01001001001101001001011110011",
-        "10111110111010110111100101101",
-        "01100001010110011010011010010",
-        "10110110101101100101101111101",
-        "01001101010010011010010000110",
-        "11101011101111010111111011101",
-        "00000000110100101100001001011",
-        "11111110101111010011111010100",
-        "10000010010100110110000011111",
-        "10111010111011001011111100101",
-        "10111010010110110101001011010",
-        "10111010101101001110110100111",
-        "10000010010011110010011011001",
-        "11111110111010011101101100110"
-    ];
-
     return (
         <div style={{
             position: "fixed",
@@ -297,22 +318,7 @@ function DonateModal({ onClose }: { onClose: () => void }) {
                     boxShadow: "0 8px 25px rgba(0,0,0,0.3)",
                     marginBottom: "16px"
                 }}>
-                    <svg
-                        width="180"
-                        height="180"
-                        viewBox="0 0 29 29"
-                        shapeRendering="crispEdges"
-                        style={{ display: "block" }}
-                    >
-                        <rect width="29" height="29" fill="#ffffff" />
-                        {qrRows.map((row, y) =>
-                            row.split("").map((cell, x) =>
-                                cell === "1" ? (
-                                    <rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" fill="#000000" />
-                                ) : null
-                            )
-                        )}
-                    </svg>
+                    <PixQrSvg size={180} />
                 </div>
 
                 <p style={{ fontSize: "11px", color: "#64748b", margin: 0 }}>
@@ -383,7 +389,6 @@ function Landing() {
             sessionStorage.setItem(`lk_ishost_${data.roomId}`, "true");
             sessionStorage.setItem(`lk_mode_${data.roomId}`, data.mode || roomMode);
 
-            // Copia automaticamente o link de convite pronto ao criar a sala
             const inviteUrl = `${window.location.origin}/room/${data.roomId}`;
             navigator.clipboard?.writeText(inviteUrl).catch(() => {});
             sessionStorage.setItem(`lk_autocopied_${data.roomId}`, "true");
@@ -1029,17 +1034,14 @@ function StreamTile({
     const isLocal = trackRef.participant.isLocal;
     const trackSid = trackRef.publication.trackSid;
 
-    // Volume individual por tela
     const [volume, setVolume] = useState<number>(1);
     const [isMuted, setIsMuted] = useState<boolean>(false);
 
-    // Zoom & Pan individual por tela
     const [zoom, setZoom] = useState<number>(1);
     const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
     const [isPanning, setIsPanning] = useState<boolean>(false);
     const panStartRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
-    // Caneta Laser ao vivo
     const [laserMode, setLaserMode] = useState<boolean>(false);
     const [currentPoints, setCurrentPoints] = useState<{ x: number; y: number }[]>([]);
     const isDrawingRef = useRef<boolean>(false);
@@ -1175,7 +1177,6 @@ function StreamTile({
                 userSelect: "none"
             }}
         >
-            {/* Renderiza o áudio desta tela com volume individual */}
             {audioTrackRef && !isLocal && (
                 <AudioTrack
                     trackRef={audioTrackRef}
@@ -1198,7 +1199,6 @@ function StreamTile({
                     style={{ width: "100%", height: "100%", objectFit: "contain" }}
                 />
 
-                {/* Camada SVG da Caneta Laser */}
                 {!isThumbnail && (tileStrokes.length > 0 || currentPoints.length > 1) && (
                     <svg
                         viewBox="0 0 100 100"
@@ -1238,7 +1238,6 @@ function StreamTile({
                 )}
             </div>
 
-            {/* Badge com o nome e controle de volume individual */}
             <div
                 onMouseDown={(e) => e.stopPropagation()}
                 style={{
@@ -1268,7 +1267,6 @@ function StreamTile({
                 }} />
                 <span>{publisherName} {isLocal ? "(Sua tela)" : ""}</span>
 
-                {/* Volume individual para telas remotas */}
                 {!isThumbnail && !isLocal && (
                     <div style={{ display: "flex", alignItems: "center", gap: "5px", marginLeft: "4px", borderLeft: "1px solid rgba(255,255,255,0.15)", paddingLeft: "8px" }}>
                         <button
@@ -1296,7 +1294,6 @@ function StreamTile({
                 )}
             </div>
 
-            {/* Barra superior direita da tela (Laser, Zoom, PiP, Foco, Tela cheia) */}
             {!isThumbnail && (
                 <div
                     onMouseDown={(e) => e.stopPropagation()}
@@ -1574,7 +1571,6 @@ function StreamViewer({
                 </div>
             )}
 
-            {/* Seletor de Qualidade de Transmissão */}
             {canShare && (
                 <div className="viewer-controls" style={{ display: "flex", gap: "10px", alignItems: "center", zIndex: 10 }}>
                     <Icon name="settings" size={16} />
@@ -1619,7 +1615,6 @@ function RoomContent({ roomId, isHost, isSuper }: { roomId: string; isHost: bool
     const canShare = isHost || isSuper;
     const isSharing = screenShareTracks.some(t => t.participant.identity === localParticipant.identity);
 
-    // Heartbeat para manter o servidor Render acordado durante a sessão
     useEffect(() => {
         const keepAlive = window.setInterval(() => {
             fetch(`${API_BASE_URL}/ping`).catch(() => {});
@@ -1628,7 +1623,6 @@ function RoomContent({ roomId, isHost, isSuper }: { roomId: string; isHost: bool
         return () => window.clearInterval(keepAlive);
     }, []);
 
-    // Escuta mensagens de Chat e traços de Caneta Laser via LiveKit DataChannel
     useEffect(() => {
         const decoder = new TextDecoder();
 
@@ -1671,7 +1665,6 @@ function RoomContent({ roomId, isHost, isSuper }: { roomId: string; isHost: bool
         };
     }, [room]);
 
-    // Apaga automaticamente os traços da Caneta Laser após 3 segundos
     useEffect(() => {
         if (laserStrokes.length === 0) return;
         const timer = window.setInterval(() => {
@@ -1854,67 +1847,223 @@ function RoomContent({ roomId, isHost, isSuper }: { roomId: string; isHost: bool
     );
 }
 
-function Room() {
-    const roomId = window.location.pathname.split("/")[2] || "";
-    const [token, setToken] = useState<string | null>(null);
-    const [mode, setMode] = useState<RoomMode>(() =>
-        sessionStorage.getItem(`lk_mode_${roomId}`) === "SUPER" || roomId.startsWith("s-") ? "SUPER" : "PRIVATE"
-    );
-    const [error, setError] = useState("");
+function InviteWelcomeScreen({
+                                 roomId,
+                                 isSuper,
+                                 onJoined
+                             }: {
+    roomId: string;
+    isSuper: boolean;
+    onJoined: (token: string, resolvedMode: RoomMode) => void;
+}) {
+    const [guestName, setGuestName] = useState("");
+    const [nameError, setNameError] = useState("");
+    const [loading, setLoading] = useState(false);
+    const [serverError, setServerError] = useState("");
 
-    const isHost = sessionStorage.getItem(`lk_ishost_${roomId}`) === "true";
+    async function handleEnterRoom(event: FormEvent) {
+        event.preventDefault();
+        setNameError("");
+        setServerError("");
 
-    useEffect(() => {
-        const existingToken = sessionStorage.getItem(`lk_token_${roomId}`);
-        if (existingToken) {
-            setToken(existingToken);
+        const trimmedName = guestName.trim();
+        if (!trimmedName) {
+            setNameError("Digite seu nome ou apelido para entrar na sala.");
             return;
         }
 
-        let guestName = "";
-        while (!guestName || !guestName.trim()) {
-            const input = prompt("Digite obrigatoriamente seu nome para entrar na sala:");
-            if (input === null) {
-                navigate("/");
+        setLoading(true);
+
+        try {
+            const res = await fetch(`${API_BASE_URL}/${roomId}/join?guestName=${encodeURIComponent(trimmedName)}`);
+            if (!res.ok) {
+                setServerError("Esta sala foi encerrada ou o link de convite é inválido.");
+                setLoading(false);
                 return;
             }
-            guestName = input.trim();
+
+            const data = await res.json();
+            const resolvedMode: RoomMode = data.mode === "SUPER" ? "SUPER" : "PRIVATE";
+
+            sessionStorage.setItem(`lk_token_${roomId}`, data.token);
+            sessionStorage.setItem(`lk_ishost_${roomId}`, "false");
+            sessionStorage.setItem(`lk_mode_${roomId}`, resolvedMode);
+
+            onJoined(data.token, resolvedMode);
+        } catch {
+            setServerError("Não foi possível conectar ao servidor. Tente novamente em instantes.");
+        } finally {
+            setLoading(false);
         }
-
-        fetch(`${API_BASE_URL}/${roomId}/join?guestName=${encodeURIComponent(guestName)}`)
-            .then((res) => {
-                if (!res.ok) throw new Error("Sala encerrada ou não encontrada.");
-                return res.json();
-            })
-            .then((data) => {
-                const resolvedMode: RoomMode = data.mode === "SUPER" ? "SUPER" : "PRIVATE";
-                sessionStorage.setItem(`lk_token_${roomId}`, data.token);
-                sessionStorage.setItem(`lk_mode_${roomId}`, resolvedMode);
-                setMode(resolvedMode);
-                setToken(data.token);
-            })
-            .catch((err) => setError(err.message));
-    }, [roomId]);
-
-    if (error) {
-        return (
-            <main className="room-page">
-                <div className="empty-state" style={{ marginTop: "100px" }}>
-                    <h2>Acesso Indisponível</h2>
-                    <p>{error}</p>
-                    <Button onClick={() => navigate("/")}>Voltar para o Início</Button>
-                </div>
-            </main>
-        );
     }
+
+    return (
+        <main className="landing relative overflow-hidden">
+            <ShaderAnimation />
+            <div className="ambient ambient--one" />
+            <div className="ambient ambient--two" />
+
+            <header className="landing-header relative z-10">
+                <Brand isSuper={isSuper} />
+                <Button kind="ghost" onClick={() => navigate("/")}>
+                    Criar Minha Própria Sala
+                </Button>
+            </header>
+
+            <section className="hero relative z-10" style={{ maxWidth: "860px", margin: "0 auto" }}>
+                <div className="eyebrow">
+                    <span /> Convite para transmissão ao vivo · Sala <strong>{roomId}</strong>
+                </div>
+
+                <h1 style={{ fontSize: "2.4rem", fontWeight: "bold", color: "#ffffff", textAlign: "center", lineHeight: 1.15 }}>
+                    Bem-vindo ao <span style={{ color: "#3b82f6" }}>GB Screen</span>
+                </h1>
+
+                <p className="hero-copy" style={{ maxWidth: "560px" }}>
+                    {isSuper
+                        ? "Você foi convidado para uma Super Sala! Todos podem compartilhar suas telas em Full HD 1080p ao mesmo tempo."
+                        : "Você recebeu um convite para assistir a uma transmissão de tela privada em Full HD 1080p sem instalar nada."}
+                </p>
+
+                <div style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))",
+                    gap: "20px",
+                    width: "100%",
+                    marginTop: "12px",
+                    alignItems: "stretch"
+                }}>
+                    <div className="create-card" style={{ margin: 0, display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+                        <form onSubmit={handleEnterRoom}>
+                            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px" }}>
+                                <span style={{ fontSize: "12px", fontWeight: 700, color: "#60a5fa", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                                    Entrar na Sala
+                                </span>
+                                <span style={{
+                                    fontSize: "11px",
+                                    padding: "3px 8px",
+                                    borderRadius: "6px",
+                                    background: "rgba(255,255,255,0.06)",
+                                    color: "#cbd5e1",
+                                    fontFamily: "monospace"
+                                }}>
+                                    #{roomId}
+                                </span>
+                            </div>
+
+                            <label htmlFor="guest-name-input">
+                                Digite seu nome <span style={{ color: "#ef4444" }}>*</span>
+                            </label>
+                            <input
+                                id="guest-name-input"
+                                autoFocus
+                                autoComplete="name"
+                                className="text-input"
+                                placeholder="Ex.: Gabriel, Lucas..."
+                                value={guestName}
+                                onChange={(e) => {
+                                    setGuestName(e.target.value);
+                                    if (e.target.value.trim()) setNameError("");
+                                }}
+                                disabled={loading}
+                            />
+                            {nameError && (
+                                <span className="join-error" style={{ color: "#ef4444", display: "block", marginTop: "6px" }}>
+                                    {nameError}
+                                </span>
+                            )}
+                            {serverError && (
+                                <span className="join-error" style={{ color: "#ef4444", display: "block", marginTop: "6px" }}>
+                                    {serverError}
+                                </span>
+                            )}
+
+                            <div style={{ marginTop: "16px" }}>
+                                <GlowBorderButton type="submit" disabled={loading} style={{ width: "100%", minHeight: "48px" }}>
+                                    <span style={{ display: "flex", alignItems: "center", gap: "8px", justifyContent: "center", width: "100%", color: "#ffffff", fontWeight: 600 }}>
+                                        {loading ? "Conectando à sala..." : <>Entrar na Transmissão <Icon name="arrow" size={18} /></>}
+                                    </span>
+                                </GlowBorderButton>
+                            </div>
+                        </form>
+
+                        <p className="form-note" style={{ marginTop: "14px" }}>
+                            <Icon name="shield" size={14} /> Seu nome será exibido para os outros participantes da sala.
+                        </p>
+                    </div>
+
+                    <div className="create-card" style={{
+                        margin: 0,
+                        display: "flex",
+                        flexDirection: "column",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        textAlign: "center",
+                        background: "rgba(13, 20, 32, 0.78)"
+                    }}>
+                        <div style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "6px",
+                            fontSize: "12px",
+                            fontWeight: 700,
+                            color: "#f87171",
+                            background: "rgba(239, 68, 68, 0.12)",
+                            border: "1px solid rgba(239, 68, 68, 0.25)",
+                            padding: "4px 10px",
+                            borderRadius: "999px",
+                            marginBottom: "10px"
+                        }}>
+                            <Icon name="heart" size={14} /> Apoie o Projeto
+                        </div>
+
+                        <p style={{ fontSize: "12.5px", color: "#94a3b8", margin: "0 0 12px", lineHeight: 1.45 }}>
+                            O GB Screen é gratuito e livre de paywalls. Contribua via PIX para ajudar a manter os servidores no ar!
+                        </p>
+
+                        <div style={{
+                            background: "#ffffff",
+                            padding: "10px",
+                            borderRadius: "12px",
+                            boxShadow: "0 8px 20px rgba(0,0,0,0.35)",
+                            marginBottom: "8px"
+                        }}>
+                            <PixQrSvg size={132} />
+                        </div>
+
+                        <span style={{ fontSize: "11px", color: "#64748b" }}>
+                            Aponte a câmera do app do banco
+                        </span>
+                    </div>
+                </div>
+            </section>
+
+            <footer className="landing-footer relative z-10">
+                GB Screen <span>•</span> Compartilhamento simples. Colaboração instantânea.
+            </footer>
+        </main>
+    );
+}
+
+function Room() {
+    const roomId = window.location.pathname.split("/")[2] || "";
+    const [token, setToken] = useState<string | null>(() => sessionStorage.getItem(`lk_token_${roomId}`));
+    const [mode, setMode] = useState<RoomMode>(() =>
+        sessionStorage.getItem(`lk_mode_${roomId}`) === "SUPER" || roomId.startsWith("s-") ? "SUPER" : "PRIVATE"
+    );
+
+    const isHost = sessionStorage.getItem(`lk_ishost_${roomId}`) === "true";
 
     if (!token) {
         return (
-            <main className="room-page">
-                <div className="empty-state" style={{ marginTop: "100px" }}>
-                    <h2>Conectando à sala...</h2>
-                </div>
-            </main>
+            <InviteWelcomeScreen
+                roomId={roomId}
+                isSuper={roomId.startsWith("s-")}
+                onJoined={(newToken, resolvedMode) => {
+                    setMode(resolvedMode);
+                    setToken(newToken);
+                }}
+            />
         );
     }
 
