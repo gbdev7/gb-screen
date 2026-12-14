@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
@@ -32,11 +33,13 @@ public class RoomController {
 
     private static final int MAX_NAME_LENGTH = 30;
     private static final int MAX_ROOMS_PER_MINUTE = 6;
+    private static final long ROOM_TTL_MS = 6 * 60 * 60 * 1000L; // 6 horas
 
     private final LiveKitTokenService tokenService;
     private final RoomServiceClient roomServiceClient;
 
     private final ConcurrentHashMap<String, String> roomSecrets = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Long> roomCreatedAt = new ConcurrentHashMap<>();
     private final Set<String> endedRooms = ConcurrentHashMap.newKeySet();
     private final Set<String> lockedRooms = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<String, Deque<Long>> createRateLimit = new ConcurrentHashMap<>();
@@ -106,6 +109,7 @@ public class RoomController {
         String hostSecret = UUID.randomUUID().toString();
 
         roomSecrets.put(roomId, hostSecret);
+        roomCreatedAt.put(roomId, Instant.now().toEpochMilli());
 
         String token = tokenService.createToken(roomId, safeHostName, true);
         return ResponseEntity.ok(new TokenResponse(roomId, token, hostSecret, mode));
@@ -182,6 +186,7 @@ public class RoomController {
         endedRooms.add(id);
         lockedRooms.remove(id);
         roomSecrets.remove(id);
+        roomCreatedAt.remove(id);
 
         try {
             roomServiceClient.deleteRoom(id).execute();
@@ -195,5 +200,18 @@ public class RoomController {
     @GetMapping("/ping")
     public ResponseEntity<Void> ping() {
         return ResponseEntity.ok().build();
+    }
+
+    @Scheduled(fixedRate = 1_800_000)
+    public void cleanupExpiredRooms() {
+        long cutoff = Instant.now().toEpochMilli() - ROOM_TTL_MS;
+        roomCreatedAt.forEach((id, createdAt) -> {
+            if (createdAt < cutoff) {
+                roomCreatedAt.remove(id);
+                roomSecrets.remove(id);
+                lockedRooms.remove(id);
+                endedRooms.remove(id);
+            }
+        });
     }
 }
